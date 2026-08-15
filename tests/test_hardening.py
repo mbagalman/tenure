@@ -171,7 +171,9 @@ def _categorical_cox():
             "cid": range(n),
             "signup": pd.to_datetime(["2024-01-01"] * n),
             "churn": [
-                pd.Timestamp("2024-03-01") + pd.Timedelta(days=i * 3) if i % 2 == 0 else pd.NaT
+                pd.Timestamp("2024-03-01") + pd.to_timedelta(i * 3, unit="D")
+                if i % 2 == 0
+                else pd.NaT
                 for i in range(n)
             ],
             "plan": ["basic" if i % 3 else "premium" for i in range(n)],

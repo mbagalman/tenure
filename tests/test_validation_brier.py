@@ -56,10 +56,10 @@ def _scored_design(n: int = 800, seed: int = 0) -> StudyDesign:
     active = pd.Timestamp("2024-01-01")
     rows = []
     for i in range(n):
-        signup = o0 + pd.Timedelta(days=int(rng.integers(0, 200)))
+        signup = o0 + pd.to_timedelta(int(rng.integers(0, 200)), unit="D")
         x = float(rng.normal())
         t = float(rng.exponential(300.0) * np.exp(-0.6 * x))
-        churn = signup + pd.Timedelta(days=t)
+        churn = signup + pd.to_timedelta(t, unit="D")
         rows.append(
             {"cid": i, "signup": signup, "churn": churn if churn <= active else pd.NaT, "x": x}
         )
@@ -78,7 +78,7 @@ def _scored_intervals(n: int = 400, seed: int = 1) -> StudyDesign:
     o0 = pd.Timestamp("2022-01-01")
     rows = []
     for i in range(n):
-        signup = o0 + pd.Timedelta(days=int(rng.integers(0, 150)))
+        signup = o0 + pd.to_timedelta(int(rng.integers(0, 150)), unit="D")
         x = float(rng.normal())
         t = float(rng.exponential(300.0) * np.exp(-0.6 * x))
         end_t = min(t, 700.0)
@@ -89,7 +89,7 @@ def _scored_intervals(n: int = 400, seed: int = 1) -> StudyDesign:
                     "cid": i,
                     "origin": signup,
                     "start": signup,
-                    "end": signup + pd.Timedelta(days=60),
+                    "end": signup + pd.to_timedelta(60, unit="D"),
                     "event": 0,
                     "x": x,
                 }
@@ -98,8 +98,8 @@ def _scored_intervals(n: int = 400, seed: int = 1) -> StudyDesign:
                 {
                     "cid": i,
                     "origin": signup,
-                    "start": signup + pd.Timedelta(days=60),
-                    "end": signup + pd.Timedelta(days=end_t),
+                    "start": signup + pd.to_timedelta(60, unit="D"),
+                    "end": signup + pd.to_timedelta(end_t, unit="D"),
                     "event": int(churned),
                     "x": x,
                 }
@@ -110,7 +110,7 @@ def _scored_intervals(n: int = 400, seed: int = 1) -> StudyDesign:
                     "cid": i,
                     "origin": signup,
                     "start": signup,
-                    "end": signup + pd.Timedelta(days=end_t),
+                    "end": signup + pd.to_timedelta(end_t, unit="D"),
                     "event": int(churned),
                     "x": x,
                 }

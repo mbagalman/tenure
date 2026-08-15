@@ -21,10 +21,10 @@ def _scored_design(n: int = 1000, seed: int = 0) -> StudyDesign:
     active = pd.Timestamp("2024-01-01")
     rows = []
     for i in range(n):
-        signup = o0 + pd.Timedelta(days=int(rng.integers(0, 200)))
+        signup = o0 + pd.to_timedelta(int(rng.integers(0, 200)), unit="D")
         x = float(rng.normal())
         t = float(rng.exponential(300.0) * np.exp(-0.6 * x))
-        churn = signup + pd.Timedelta(days=t)
+        churn = signup + pd.to_timedelta(t, unit="D")
         rows.append(
             {"cid": i, "signup": signup, "churn": churn if churn <= active else pd.NaT, "x": x}
         )
@@ -108,7 +108,7 @@ def test_constant_predictions_raise():
     rows = []
     for i in range(200):
         t = float(rng.exponential(300.0))
-        churn = o + pd.Timedelta(days=t)
+        churn = o + pd.to_timedelta(t, unit="D")
         rows.append({"cid": i, "signup": o, "churn": churn if churn <= active else pd.NaT})
     design = StudyDesign.from_event_dates(
         pd.DataFrame(rows),

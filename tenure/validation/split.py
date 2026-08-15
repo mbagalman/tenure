@@ -80,7 +80,7 @@ def temporal_holdout(design, cutoff):
     for cid, raw in table.groupby(ID, sort=False):
         g = raw.sort_values(ENTRY).reset_index(drop=True)
         origin = g[ORIGIN].iloc[0]
-        c = (cutoff_ts - origin) / pd.Timedelta(days=1) / factor  # cutoff in tenure units
+        c = (cutoff_ts - origin) / pd.to_timedelta(1, unit="D") / factor  # cutoff in tenure units
         entries = g[ENTRY].to_numpy(dtype=float)
         exits = g[EXIT].to_numpy(dtype=float)
         events = g[EVENT].to_numpy(dtype=int)

@@ -53,7 +53,7 @@ def build(**extra):
         status_col="Churn",
         status_map={"Yes": "event", "No": "censored"},
         active_as_of=SNAPSHOT,
-        analysis_start=SNAPSHOT - pd.Timedelta(days=MONTH),
+        analysis_start=SNAPSHOT - pd.to_timedelta(MONTH, unit="D"),
         group_cols=["Contract"],
         covariate_cols=["MonthlyCharges"],
         time_unit="month",

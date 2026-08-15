@@ -174,7 +174,7 @@ def test_degenerate_group_reduces_degrees_of_freedom():
         exit_col="exit_date",
         status_col="status",
         status_map={"churned": "event", "left_early": "censored"},
-        active_as_of=df["exit_date"].max() + pd.Timedelta(days=1),
+        active_as_of=df["exit_date"].max() + pd.to_timedelta(1, unit="D"),
         group_cols=["tier"],
     )
     report = tenure.logrank_test(design, by="tier")

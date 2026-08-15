@@ -25,7 +25,7 @@ def _handcrafted() -> pd.DataFrame:
     o = pd.Timestamp("2024-01-01")
 
     def d(days):
-        return o + pd.Timedelta(days=days)
+        return o + pd.to_timedelta(days, unit="D")
 
     # A: [0,30) low -> [30,90) high, churns at 90. B: [0,45) low, censored. C: [0,60) low ->
     # [60,120) high, censored at 120.
@@ -72,7 +72,7 @@ def _many(n: int = 200, seed: int = 0) -> pd.DataFrame:
                 "cid": cid,
                 "origin": o,
                 "start": o,
-                "end": o + pd.Timedelta(days=60),
+                "end": o + pd.to_timedelta(60, unit="D"),
                 "event": 0,
                 "score": score,
             }
@@ -81,8 +81,8 @@ def _many(n: int = 200, seed: int = 0) -> pd.DataFrame:
             {
                 "cid": cid,
                 "origin": o,
-                "start": o + pd.Timedelta(days=60),
-                "end": o + pd.Timedelta(days=end),
+                "start": o + pd.to_timedelta(60, unit="D"),
+                "end": o + pd.to_timedelta(end, unit="D"),
                 "event": int(churn),
                 "score": score,
             }
@@ -130,7 +130,7 @@ def test_calendar_covariate_rides_intervals():
                 "cid": cid,
                 "origin": o,
                 "start": o,
-                "end": o + pd.Timedelta(days=30),
+                "end": o + pd.to_timedelta(30, unit="D"),
                 "event": 0,
                 "promo_active": int(rng.random() < 0.5),
             }
@@ -139,8 +139,8 @@ def test_calendar_covariate_rides_intervals():
             {
                 "cid": cid,
                 "origin": o,
-                "start": o + pd.Timedelta(days=30),
-                "end": o + pd.Timedelta(days=60),
+                "start": o + pd.to_timedelta(30, unit="D"),
+                "end": o + pd.to_timedelta(60, unit="D"),
                 "event": int(churn),
                 "promo_active": int(rng.random() < 0.5),
             }

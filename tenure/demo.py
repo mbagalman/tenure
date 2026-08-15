@@ -129,13 +129,15 @@ def _simulate_immortal_cohort(n, seed, *, lam, landmark, upgrade_prob, admin):
             {
                 "customer_id": cid,
                 "signup_date": _IMMORTAL_ORIGIN,
-                "churn_date": _IMMORTAL_ORIGIN + pd.Timedelta(days=obs_end) if event else pd.NaT,
+                "churn_date": _IMMORTAL_ORIGIN + pd.to_timedelta(obs_end, unit="D")
+                if event
+                else pd.NaT,
                 "ever_upgraded": int(upgraded),
             }
         )
 
         if upgraded:
-            split = _IMMORTAL_ORIGIN + pd.Timedelta(days=int(landmark))
+            split = _IMMORTAL_ORIGIN + pd.to_timedelta(int(landmark), unit="D")
             interval_rows.append(
                 {
                     "cid": cid,
@@ -151,7 +153,7 @@ def _simulate_immortal_cohort(n, seed, *, lam, landmark, upgrade_prob, admin):
                     "cid": cid,
                     "origin": _IMMORTAL_ORIGIN,
                     "start": split,
-                    "end": _IMMORTAL_ORIGIN + pd.Timedelta(days=obs_end),
+                    "end": _IMMORTAL_ORIGIN + pd.to_timedelta(obs_end, unit="D"),
                     "event": event,
                     "upgraded": 1,
                 }
@@ -162,7 +164,7 @@ def _simulate_immortal_cohort(n, seed, *, lam, landmark, upgrade_prob, admin):
                     "cid": cid,
                     "origin": _IMMORTAL_ORIGIN,
                     "start": _IMMORTAL_ORIGIN,
-                    "end": _IMMORTAL_ORIGIN + pd.Timedelta(days=obs_end),
+                    "end": _IMMORTAL_ORIGIN + pd.to_timedelta(obs_end, unit="D"),
                     "event": event,
                     "upgraded": 0,
                 }
@@ -197,7 +199,7 @@ def naive_vs_corrected_immortal_demo(
         id_col="customer_id",
         origin_col="signup_date",
         churn_date_col="churn_date",
-        active_as_of=_IMMORTAL_ORIGIN + pd.Timedelta(days=int(admin)),
+        active_as_of=_IMMORTAL_ORIGIN + pd.to_timedelta(int(admin), unit="D"),
         covariate_cols=["ever_upgraded"],
     )
     naive_cox = CoxPH().fit(naive_design)

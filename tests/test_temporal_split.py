@@ -66,7 +66,7 @@ def _interval_panel() -> pd.DataFrame:
     o = pd.Timestamp("2024-01-01")
 
     def d(days):
-        return o + pd.Timedelta(days=days)
+        return o + pd.to_timedelta(days, unit="D")
 
     # P: [0,100) low -> [100,250) high, churns at 250 (the second interval crosses the cutoff at
     # tenure 152). Q: a single interval [200,300) -- its delayed entry is after the cutoff.
@@ -108,7 +108,7 @@ def test_interval_crossing_is_split_and_late_entry_excluded():
 
     # P's post-cutoff path starts exactly at the cutoff tenure (152), not at 100.
     p_path = test.paths[test.paths["id"] == "P"].sort_values("start")
-    start0 = (p_path["start"].iloc[0] - pd.Timestamp("2024-01-01")) / pd.Timedelta(days=1)
+    start0 = (p_path["start"].iloc[0] - pd.Timestamp("2024-01-01")) / pd.to_timedelta(1, unit="D")
     assert np.isclose(start0, 152.0)
 
     # P's training spell is censored at the cutoff: no event, last exit at tenure 152.
@@ -170,7 +170,7 @@ def test_temporal_holdout_cutoff_boundary_is_inclusive():
         {
             "cid": ["F", "G"],
             "signup": pd.to_datetime(["2024-01-01", "2024-01-01"]),
-            "churn": [pd.Timestamp(CUTOFF), pd.Timestamp(CUTOFF) + pd.Timedelta(days=1)],
+            "churn": [pd.Timestamp(CUTOFF), pd.Timestamp(CUTOFF) + pd.to_timedelta(1, unit="D")],
         }
     )
     design = StudyDesign.from_event_dates(

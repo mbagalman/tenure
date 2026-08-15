@@ -18,8 +18,8 @@ def _tv_intervals(n: int = 300, seed: int = 0) -> pd.DataFrame:
     """
     rng = np.random.default_rng(seed)
     origin = pd.Timestamp("2024-01-01")
-    m1 = origin + pd.Timedelta(days=30)
-    m2 = origin + pd.Timedelta(days=60)
+    m1 = origin + pd.to_timedelta(30, unit="D")
+    m2 = origin + pd.to_timedelta(60, unit="D")
     rows = []
     for i in range(n):
         cid = f"s{i}"
@@ -165,7 +165,7 @@ def _varied_intervals(n: int = 400, seed: int = 0) -> pd.DataFrame:
                     "cid": i,
                     "origin": o,
                     "start": o,
-                    "end": o + pd.Timedelta(days=30),
+                    "end": o + pd.to_timedelta(30, unit="D"),
                     "event": 0,
                     "score": x,
                 }
@@ -174,8 +174,8 @@ def _varied_intervals(n: int = 400, seed: int = 0) -> pd.DataFrame:
                 {
                     "cid": i,
                     "origin": o,
-                    "start": o + pd.Timedelta(days=30),
-                    "end": o + pd.Timedelta(days=stop),
+                    "start": o + pd.to_timedelta(30, unit="D"),
+                    "end": o + pd.to_timedelta(stop, unit="D"),
                     "event": event,
                     "score": x,
                 }
@@ -186,7 +186,7 @@ def _varied_intervals(n: int = 400, seed: int = 0) -> pd.DataFrame:
                     "cid": i,
                     "origin": o,
                     "start": o,
-                    "end": o + pd.Timedelta(days=stop),
+                    "end": o + pd.to_timedelta(stop, unit="D"),
                     "event": event,
                     "score": x,
                 }
@@ -213,8 +213,8 @@ def _path(segments: list[tuple[float, float, float]]) -> StudyDesign:
         {
             "cid": "H",
             "origin": o,
-            "start": o + pd.Timedelta(days=a),
-            "end": o + pd.Timedelta(days=b),
+            "start": o + pd.to_timedelta(a, unit="D"),
+            "end": o + pd.to_timedelta(b, unit="D"),
             "event": 0,
             "score": sc,
         }
@@ -277,7 +277,7 @@ def test_constant_path_matches_static_cox_oracle():
                 "cid": ["H"],
                 "origin": [o2],
                 "start": [o2],
-                "end": [o2 + pd.Timedelta(days=120)],
+                "end": [o2 + pd.to_timedelta(120, unit="D")],
                 "event": [0],
                 "x": [x0],
             }
@@ -357,7 +357,7 @@ def test_predict_survival_requires_single_subject_path():
             "cid": ["A", "B"],
             "origin": [o, o],
             "start": [o, o],
-            "end": [o + pd.Timedelta(days=30), o + pd.Timedelta(days=30)],
+            "end": [o + pd.to_timedelta(30, unit="D"), o + pd.to_timedelta(30, unit="D")],
             "event": [0, 0],
             "score": [0.1, 0.2],
         }

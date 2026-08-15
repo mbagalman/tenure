@@ -47,7 +47,7 @@ def _late_upgrade_intervals(n: int = 40) -> pd.DataFrame:
                 "cid": cid,
                 "origin": origin,
                 "start": origin,
-                "end": origin + pd.Timedelta(days=60),
+                "end": origin + pd.to_timedelta(60, unit="D"),
                 "event": 0,
                 "upgraded": 0,
             }
@@ -56,8 +56,8 @@ def _late_upgrade_intervals(n: int = 40) -> pd.DataFrame:
             {
                 "cid": cid,
                 "origin": origin,
-                "start": origin + pd.Timedelta(days=60),
-                "end": origin + pd.Timedelta(days=120),
+                "start": origin + pd.to_timedelta(60, unit="D"),
+                "end": origin + pd.to_timedelta(120, unit="D"),
                 "event": int(churn),
                 "upgraded": 1,
             }
