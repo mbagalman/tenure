@@ -46,6 +46,11 @@ packages = ["tenure"]
 line-length = 100
 target-version = "py310"
 
+[tool.ruff.format]
+# ruff 0.16 formats python blocks inside markdown; docs keep hand-aligned
+# comments and compact call signatures on purpose, so format .py only.
+exclude = ["*.md"]
+
 [tool.ruff.lint]
 select = ["E", "F", "I", "UP", "B", "W"]
 
