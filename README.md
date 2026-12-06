@@ -8,14 +8,26 @@ Tenure makes the statistically correct design the default and makes biased desig
 to produce by accident, via a plain-language **study-design audit** that runs *before*
 any number is returned.
 
-> **Status: v0.5 (alpha).** v0.1 = the audit + Kaplan-Meier + retention/LTV. v0.2 adds risk
-> modeling (Cox PH, churn-risk scoring, PH diagnostics). v0.3 adds the time-varying data model
-> (interval / counting-process schema, time-varying Cox) that *prevents* immortal-time bias, plus
-> landmarking. v0.4 adds out-of-time validation (temporal holdout, C-index, IPCW Brier/IBS,
-> calibration). v0.5 adds the group-comparison log-rank test, parametric survival + hybrid
-> (empirical + modeled) curves for principled long-horizon LTV, stratified Cox, and panel-aware
-> cross-validation. The public API is settling; minor changes are still possible. The distribution
-> name on PyPI is not final.
+> **Status: v1.0.0 (stable).** Public API frozen under the
+> [stability policy](https://mbagalman.github.io/tenure/stability/). Full documentation,
+> tutorials, and runnable examples live at
+> [mbagalman.github.io/tenure](https://mbagalman.github.io/tenure/).
+
+## Installation
+
+Requires Python 3.10+.
+
+```bash
+pip install tenure
+```
+
+Or install from source:
+
+```bash
+git clone https://github.com/mbagalman/tenure.git
+cd tenure
+pip install -e .
+```
 
 ## Why this vs lifelines?
 
@@ -217,6 +229,14 @@ strat = tenure.CoxPH(strata=["plan"]).fit(study)
 res = tenure.cross_validate(lambda: tenure.CoxPH(), study, k=5)
 print(res.metadata["estimate"], "+/-", res.metadata["std"])
 ```
+
+## Documentation
+
+- **Docs & tutorials:** [mbagalman.github.io/tenure](https://mbagalman.github.io/tenure/)
+- **Example gallery:** [mbagalman.github.io/tenure/gallery/](https://mbagalman.github.io/tenure/gallery/)
+- **Bias audit catalog:** [mbagalman.github.io/tenure/audit-catalog/](https://mbagalman.github.io/tenure/audit-catalog/)
+- **API stability policy:** [mbagalman.github.io/tenure/stability/](https://mbagalman.github.io/tenure/stability/)
+- **Changelog:** [mbagalman.github.io/tenure/changelog/](https://mbagalman.github.io/tenure/changelog/)
 
 ## Development
 

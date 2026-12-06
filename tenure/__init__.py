@@ -1,7 +1,7 @@
 """Tenure: audit-first survival analysis for B2C customer churn.
 
-The public surface is intentionally small in this Phase 0 slice. It will grow across the
-v0.1 milestones (Kaplan-Meier, retention/LTV outputs, more audit checks).
+Makes statistically sound churn study design the default via a pre-fit bias audit,
+wrapping mature survival estimators with business outputs and out-of-time validation.
 """
 
 from __future__ import annotations
@@ -20,6 +20,7 @@ from tenure.estimators import (
     KaplanMeier,
     LogRankReport,
     NelsonAalen,
+    ParametricGroupCurve,
     ParametricSurvival,
     SurvivalFunction,
     TimeVaryingCox,
@@ -63,7 +64,7 @@ from tenure.validation import (
 )
 from tenure.workflow import RetentionResult, RetentionStudy
 
-__version__ = "0.5.1"
+__version__ = "1.0.0"
 
 __all__ = [
     "StudyDesign",
@@ -75,6 +76,7 @@ __all__ = [
     "CoxDiagnosticReport",
     "TimeVaryingCox",
     "ParametricSurvival",
+    "ParametricGroupCurve",
     "hybrid_survival",
     "HybridGroupCurve",
     "SurvivalFunction",

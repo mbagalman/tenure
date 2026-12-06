@@ -3,7 +3,7 @@
 ## Requirements
 
 - Python **3.10 or newer**
-- The core runtime dependencies are installed automatically: `pandas`, `numpy`,
+- The core runtime dependencies are installed automatically: `pandas`, `numpy`, `scipy`,
   [`lifelines`](https://lifelines.readthedocs.io/), and `matplotlib`.
 
 Tenure is **DataFrame-pure**: it takes a pandas DataFrame in and returns tidy, backend-neutral
@@ -11,22 +11,16 @@ result objects. You own reading and writing your own data.
 
 ## Install
 
-!!! note "PyPI name not yet final"
-    Tenure is pre-1.0 and not yet published to PyPI under a final distribution name. Until then,
-    install from source.
+```bash
+pip install tenure
+```
 
-From source (current recommended path):
+Or install from source:
 
 ```bash
 git clone https://github.com/mbagalman/tenure.git
 cd tenure
 pip install -e .
-```
-
-Once published, installation will be the usual:
-
-```bash
-pip install tenure   # name TBD
 ```
 
 ## Optional dependency groups
@@ -40,7 +34,7 @@ pip install -e ".[docs]"   # mkdocs-material + mkdocstrings, to build this docum
 
 ```python
 import tenure
-print(tenure.__version__)            # 0.5.1
+print(tenure.__version__)            # 1.0.0
 
 # Run the built-in demo end to end -- no data of your own needed.
 result = tenure.naive_vs_corrected_demo()

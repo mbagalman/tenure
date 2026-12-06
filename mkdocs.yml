@@ -1,6 +1,7 @@
 site_name: Tenure
 site_description: Audit-first survival analysis for B2C customer churn.
 site_author: Michael (Paradox Resolution)
+site_url: https://mbagalman.github.io/tenure/
 repo_url: https://github.com/mbagalman/tenure
 repo_name: mbagalman/tenure
 copyright: Copyright (c) Paradox Resolution. MIT License.

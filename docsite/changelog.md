@@ -1,13 +1,19 @@
 # Changelog
 
 All notable changes to Tenure are recorded here. The format is based on
-[Keep a Changelog](https://keepachangelog.com/), and the project aims to follow
-[Semantic Versioning](https://semver.org/) once the public API is frozen at v1.0.
+[Keep a Changelog](https://keepachangelog.com/), and the project follows
+[Semantic Versioning](https://semver.org/) and the [API stability policy](stability.md) as of
+v1.0.0.
 
-Until v1.0 the API is still settling and minor (0.x) releases may make small breaking changes.
-Audit check IDs (TNR001-TNR005, VAL001-VAL003) are a stable public contract even pre-1.0.
+Audit check IDs (TNR001-TNR005, VAL001-VAL003) are a stable public contract across all releases.
 
 ## [Unreleased]
+
+## [1.0.0] -- 2026-12-06
+
+First stable public release. Freezes the public API under the
+[stability and deprecation policy](stability.md), ships the vectorized log-rank pass, the
+CI-executed example gallery, and full PyPI + GitHub Pages release packaging.
 
 ### Changed
 
@@ -32,14 +38,13 @@ Audit check IDs (TNR001-TNR005, VAL001-VAL003) are a stable public contract even
 
 ### Added
 
-- **API stability and deprecation policy** ([stability page](stability.md)): the contract v1.0
-  will freeze -- names, signatures, tidy-frame columns, check IDs, exception types, defaults
+- **API stability and deprecation policy** ([stability page](stability.md)): the contract frozen
+  at v1.0.0 -- names, signatures, tidy-frame columns, check IDs, exception types, defaults
   policy, the additive-only metadata guarantee, the explicit escape hatches (`.fitter`,
   constructors, `TestCohort.paths`), and the warn-one-minor-release deprecation procedure.
-- `GroupCurve` and `HazardCurve` are exported at top level -- `SurvivalFunction.curve()` /
-  `CumulativeHazardFunction.curve()` return them, and `GroupCurve`'s subclasses were already
-  exported.
-
+- `GroupCurve`, `HazardCurve`, and `ParametricGroupCurve` are exported at top level -- matching
+  `HybridGroupCurve` and the objects returned by `SurvivalFunction.curve()` /
+  `CumulativeHazardFunction.curve()`.
 - **Example gallery** (`docsite/gallery/`): complete, narrated analyses whose code blocks are
   executed by the test suite on every commit (doc-rot gate). Launch set: *The $10 mistake*
   (left truncation with the full warn -> attest -> block -> fix audit escalation, checked
@@ -49,9 +54,14 @@ Audit check IDs (TNR001-TNR005, VAL001-VAL003) are a stable public contract even
   survivorship attestation, and the classic contract-type results). Gallery images regenerate
   deterministically via `scripts/build_gallery_images.py`; the Telco CSV is user-downloaded,
   never vendored.
+- Release & documentation automation: GitHub Actions workflows for MkDocs GitHub Pages deployment
+  and tag-triggered PyPI publishing (Trusted Publishing), wheel/sdist build checks in CI, PyPI
+  project URLs, `CONTRIBUTING.md`, and `SECURITY.md`.
 
 ### Fixed
 
+- NumPy 2.5 compatibility: switched internal timedelta construction to `pd.to_timedelta(..., unit="D")`
+  so the suite runs warning-free on NumPy 2.5+.
 - Quickstart wording: omitting `event_observed_from` makes TNR001 **warn and ask** whether
   event history is complete; the block fires when you answer `includes_pre_entry_churners=False`.
   The tutorial previously claimed the omission alone would raise `AuditBlockedError`.
@@ -265,7 +275,8 @@ with the study-design audit as the hero feature.
 - Packaging: MIT license, pyproject/hatchling, ruff, pytest, GitHub Actions (Linux + Windows),
   Python 3.10+.
 
-[Unreleased]: https://github.com/mbagalman/tenure/compare/v0.5.1...HEAD
+[Unreleased]: https://github.com/mbagalman/tenure/compare/v1.0.0...HEAD
+[1.0.0]: https://github.com/mbagalman/tenure/releases/tag/v1.0.0
 [0.5.1]: https://github.com/mbagalman/tenure/releases/tag/v0.5.1
 [0.5.0]: https://github.com/mbagalman/tenure/releases/tag/v0.5.0
 [0.4.0]: https://github.com/mbagalman/tenure/releases/tag/v0.4.0

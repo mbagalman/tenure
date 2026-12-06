@@ -8,9 +8,9 @@ the **study design** right. Tenure makes the statistically correct design the de
 biased designs hard to produce by accident, via a plain-language **study-design audit** that runs
 *before* any number is returned.
 
-!!! note "Status: v0.5 (alpha)"
-    The public API is settling; minor changes are still possible before v1.0. The distribution
-    name on PyPI is not yet final. See the [changelog](changelog.md).
+!!! note "Status: v1.0.0 (stable)"
+    The public API is frozen under the [stability and deprecation policy](stability.md).
+    See the [changelog](changelog.md) for release history.
 
 ## The 30-second pitch
 
