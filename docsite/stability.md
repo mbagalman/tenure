@@ -1,8 +1,14 @@
 # API stability and deprecation policy
 
-This page is the contract frozen at v1.0.0. It exists so you can build on Tenure without re-reading
-changelogs defensively: what is listed as covered will not break out from under you within a
-major version.
+This page is the contract that takes effect at v1.0.0. It exists so you can build on Tenure
+without re-reading changelogs defensively: what is listed as covered will not break out from
+under you within a major version.
+
+!!! note "Where v0.9 stands"
+    v0.9.x is the 1.0 candidate. The surface below is what we intend to freeze, and we will
+    avoid breaking it without cause -- but until 1.0 a minor release may still rename or
+    reshape something when real-world feedback shows the current form is wrong. Any such change
+    is called out in the [changelog](changelog.md). Pin `tenure==0.9.*` if you need to be safe.
 
 ## What the guarantee covers
 
@@ -56,5 +62,5 @@ Some public surface must stay free to evolve; relying on these is at your own ri
 3. Removal happens no earlier than the minor release after that, and the
    [changelog](changelog.md) lists every deprecation and removal with its replacement.
 
-Pre-1.0 releases (v0.1 through v0.5) were not bound by this policy -- it is in effect as of
+Pre-1.0 releases (v0.1 through v0.9) are not bound by this policy -- it takes effect at
 v1.0.0.

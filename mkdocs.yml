@@ -87,4 +87,5 @@ nav:
       - Plotting: reference/plotting.md
       - Datasets and demos: reference/datasets.md
   - API stability: stability.md
+  - Roadmap: roadmap.md
   - Changelog: changelog.md

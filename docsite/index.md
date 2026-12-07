@@ -8,9 +8,11 @@ the **study design** right. Tenure makes the statistically correct design the de
 biased designs hard to produce by accident, via a plain-language **study-design audit** that runs
 *before* any number is returned.
 
-!!! note "Status: v1.0.0 (stable)"
-    The public API is frozen under the [stability and deprecation policy](stability.md).
-    See the [changelog](changelog.md) for release history.
+!!! note "Status: v0.9.0 (beta -- the 1.0 candidate)"
+    Feature-complete and heavily tested. The public API is intended to freeze at 1.0 under the
+    [stability and deprecation policy](stability.md), once real-world use has had a chance to
+    shape it. See the [roadmap](roadmap.md) for what lands before 1.0 and the
+    [changelog](changelog.md) for release history.
 
 ## The 30-second pitch
 

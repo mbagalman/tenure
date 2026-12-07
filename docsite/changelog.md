@@ -2,22 +2,23 @@
 
 All notable changes to Tenure are recorded here. The format is based on
 [Keep a Changelog](https://keepachangelog.com/), and the project follows
-[Semantic Versioning](https://semver.org/) and the [API stability policy](stability.md) as of
-v1.0.0.
+[Semantic Versioning](https://semver.org/); the [API stability policy](stability.md) takes
+effect at v1.0.0.
 
 Audit check IDs (TNR001-TNR005, VAL001-VAL003) are a stable public contract across all releases.
 
 ## [Unreleased]
 
-## [1.0.0] -- 2026-12-06
+## [0.9.0] -- 2026-12-07
 
-First stable public release. Freezes the public API under the
-[stability and deprecation policy](stability.md), ships the vectorized log-rank pass, the
-CI-executed example gallery, and full PyPI + GitHub Pages release packaging.
+First public release on PyPI, and the 1.0 candidate. Publishes the intended-to-freeze API and
+its [stability and deprecation policy](stability.md) (in force from 1.0, after real-world
+feedback -- see the [roadmap](roadmap.md)), the vectorized log-rank pass, the CI-executed
+example gallery, and full PyPI + GitHub Pages release packaging.
 
 ### Changed
 
-- API freeze review (pre-1.0, breaking-now-or-never renames; no external users affected):
+- API freeze review (pre-1.0 renames; no external users affected):
   `hybrid_survival(horizon=...)` is now `plot_horizon=...` (it only controls how far the stored
   plotting arrays materialize -- queries were always exact at any tenure), and
   `naive_vs_corrected_immortal_demo(landmark=...)` is now `landmark_time=...` (the old name
@@ -38,8 +39,8 @@ CI-executed example gallery, and full PyPI + GitHub Pages release packaging.
 
 ### Added
 
-- **API stability and deprecation policy** ([stability page](stability.md)): the contract frozen
-  at v1.0.0 -- names, signatures, tidy-frame columns, check IDs, exception types, defaults
+- **API stability and deprecation policy** ([stability page](stability.md)): the contract that
+  takes effect at v1.0.0 -- names, signatures, tidy-frame columns, check IDs, exception types, defaults
   policy, the additive-only metadata guarantee, the explicit escape hatches (`.fitter`,
   constructors, `TestCohort.paths`), and the warn-one-minor-release deprecation procedure.
 - `GroupCurve`, `HazardCurve`, and `ParametricGroupCurve` are exported at top level -- matching
