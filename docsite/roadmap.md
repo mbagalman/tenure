@@ -68,10 +68,11 @@ then churn appearing abruptly on one date. The new check
 [TNR006](audit-catalog.md#tnr006-event-history-gap) flags that pattern as evidence (not proof),
 names the date, and says how many churns were expected before it. Ships in the next release.
 
-### How Tenure relates to other tools
+### How Tenure relates to other tools -- done, unreleased
 
-The comparison pages focus on lifelines. They should also place Tenure next to the
-probabilistic customer-lifetime-value libraries, so it is clear which tool fits which problem.
+The [Scope](scope.md#which-tool-for-which-problem) page now places Tenure next to lifelines,
+scikit-survival, and the customer-lifetime-value libraries (PyMC-Marketing; lifetimes, now
+archived), with a note on when PyMC-Marketing's subscription model is the better fit.
 
 ### Smaller items
 

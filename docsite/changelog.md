@@ -35,6 +35,11 @@ Audit check IDs (TNR001-TNR006, VAL001-VAL003) are a stable public contract acro
   `survival_at_horizon` equals `retention_at` on their own `predict_survival` curve. Values
   change slightly (typically well under 1%) whenever the horizon falls between event times;
   `risk_score` and `risk_percentile` are unchanged.
+- **Docs: which tool for which problem** (T-06). The [Scope](scope.md#which-tool-for-which-problem)
+  page compares Tenure with lifelines, scikit-survival, PyMC-Marketing's CLV module and lifetimes
+  (archived in 2024), including when PyMC-Marketing's shifted-beta-geometric subscription model
+  fits better. Why Tenure no longer lists lifetimes among the Kaplan-Meier / Cox libraries -- it
+  never was one.
 - The [Telco gallery page](gallery/telco-churn.md) now shows both readings of its churn label:
   the "last month" reading passes the audit but gives impossible retention, and the standard
   reading proceeds with TNR006 on the record (its chart now carries the caveat stamp).

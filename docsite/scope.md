@@ -57,8 +57,10 @@ Common examples:
     check assumes you are already in the contractual setting.
 
 The correct tools for latent attrition are **latent-dropout models** -- BG/NBD, Pareto/NBD, and
-Gamma-Gamma for the monetary side. These are on the [roadmap](https://github.com/mbagalman/tenure)
-as post-v1.0 and feed the same LTV/reporting surface when they land.
+Gamma-Gamma for the monetary side. Today, use
+[PyMC-Marketing](https://www.pymc-marketing.io/en/stable/guide/clv/clv_intro.html), which
+implements them (see [below](#which-tool-for-which-problem)). They are on Tenure's
+[roadmap](roadmap.md#after-10) after 1.0.
 
 ## The three cases, side by side
 
@@ -70,6 +72,31 @@ A useful way to place your own problem:
    supported*; irregular dates are fine because churn is still a real, observed event.
 3. **Any business that only infers loss from inactivity** (a grocer's 90-day rule) -- *not
    supported yet*; this is non-contractual, and belongs to the post-v1.0 latent-attrition models.
+
+## Which tool for which problem
+
+Tenure is one of several Python options for churn and customer value. They overlap less than
+their names suggest. Checked December 2026:
+
+| Tool | What it is | Reach for it when |
+|---|---|---|
+| **Tenure** | Audit-first survival analysis for contractual churn: study design from dated records, a bias audit, Kaplan-Meier / Cox / time-varying Cox / parametric curves, retention, RMST, cohort and per-customer LTV, out-of-time validation. Wraps lifelines. | Churn is a real, dated event; records start at arbitrary dates; you need the design (left truncation, exit mapping, time-varying covariates) right and the dollar figures to carry their caveats. |
+| [lifelines](https://lifelines.readthedocs.io/) | The broad, mature survival-analysis toolkit Tenure builds on: many estimators and regression models, plotting, diagnostics. | You have already built a correct risk set, or you need a model Tenure does not wrap. Everything Tenure fits is a lifelines fit underneath (`.fitter`). |
+| [scikit-survival](https://scikit-survival.readthedocs.io/) | Machine-learning survival models (random survival forests, gradient boosting, penalized Cox) with a scikit-learn API. | Prediction accuracy across many features matters more than an interpretable curve, and you handle study design yourself. |
+| [PyMC-Marketing](https://www.pymc-marketing.io/en/stable/guide/clv/clv_intro.html) (CLV module) | Bayesian customer-lifetime-value models: BG/NBD, modified BG/NBD, Pareto/NBD and BG/BB for non-contractual settings; Gamma-Gamma for spend; a shifted-beta-geometric (sBG) model for contract renewals. | Churn is not observed (latent attrition), or you want a Bayesian cohort model of discrete renewals. |
+| [lifetimes](https://github.com/CamDavidsonPilon/lifetimes) | The original Python BG/NBD / Pareto/NBD library. Archived in June 2024 (last release 0.11.3, 2020); its README names PyMC-Marketing as the successor. | Maintaining existing code. For new work, use PyMC-Marketing. |
+
+**Tenure vs. PyMC-Marketing's sBG model, for subscriptions.** Both answer "how long will
+subscribers stay, and what are they worth?", from different starting points. The sBG model
+describes customers renewing over discrete periods, summarized per customer (recency, T, cohort),
+with customers in a cohort starting in the same period; it explains a falling churn rate as a mix
+of customers with different fixed churn probabilities, and it extrapolates naturally. It takes
+customer-level covariates that do not change over time. Tenure works on individual dated records
+with irregular starts and stops, handles delayed entry and time-varying covariates, audits the
+design before fitting, and reports where its curves stop being supported by data (extrapolating
+only through an explicit parametric or hybrid tail). If your data is clean renewal cohorts and you
+want a Bayesian forecast, sBG is a strong choice; if it is a real customer table with a history
+you need to get right, start with Tenure. Running both and comparing is a reasonable check.
 
 ## Other current limitations
 

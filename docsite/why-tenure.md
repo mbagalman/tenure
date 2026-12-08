@@ -2,10 +2,12 @@
 
 ## The problem is the study design, not the estimator
 
-Survival analysis has excellent open-source estimators. [`lifelines`](https://lifelines.readthedocs.io/),
-`scikit-survival`, and `lifetimes` all implement Kaplan-Meier, Cox proportional hazards, and the
-rest correctly. If your only problem is "fit a Kaplan-Meier curve to a clean risk set," those
-libraries are complete and Tenure has nothing to add.
+Survival analysis has excellent open-source estimators. [`lifelines`](https://lifelines.readthedocs.io/)
+and [`scikit-survival`](https://scikit-survival.readthedocs.io/) implement Kaplan-Meier, Cox
+proportional hazards, and much more, correctly. If your only problem is "fit a Kaplan-Meier curve
+to a clean risk set," those libraries are complete and Tenure has nothing to add. (For how Tenure
+sits next to them and next to the customer-lifetime-value libraries, see
+[Which tool for which problem](scope.md#which-tool-for-which-problem).)
 
 But in business churn analysis the risk set is almost never clean to begin with, and *building*
 it correctly -- the study design -- is the error-prone part those libraries leave entirely to you.
@@ -90,7 +92,7 @@ observed directly. It is intentionally focused (see [Scope](scope.md) for the fu
 one question that decides whether Tenure fits your problem):
 
 - It does **not** yet do non-contractual / latent-attrition models (BG/NBD, Pareto/NBD) -- those
-  are post-v1.0.
+  are post-v1.0; today, [PyMC-Marketing](scope.md#which-tool-for-which-problem) covers them.
 - It does **not** include competing-risks or multi-state estimators yet (the data model can
   represent them; the estimators come later).
 - It is **DataFrame-pure**: pandas in, you own your I/O. No warehouse connectors.

@@ -41,6 +41,10 @@ adds the layer it is missing: a **study-design audit** that makes the correct de
 and the biased one hard to produce by accident, plus business outputs (retention %, RMST, LTV $)
 that carry their audit caveats. Run it *before* you trust a curve.
 
+Churn that is never observed -- customers who just go quiet -- is a different problem (latent
+attrition); for that, use a customer-lifetime-value library such as PyMC-Marketing. See
+[which tool for which problem](https://mbagalman.github.io/tenure/scope/#which-tool-for-which-problem).
+
 ## What the audit checks (TNR001-TNR004, TNR006) + output guards (TNR005)
 
 TNR001-TNR004 and TNR006 are *design-time* checks run by `audit(study)` before any fit. TNR005 is an
