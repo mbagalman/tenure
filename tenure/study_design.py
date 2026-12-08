@@ -37,11 +37,16 @@ def _check_columns(df: pd.DataFrame, required: list[str]) -> None:
         raise TenureValidationError(f"Missing required column(s): {missing}")
 
 
-def _resolve_duplicates(data: pd.DataFrame, id_col: str, dedup_policy: str) -> pd.DataFrame:
+def _resolve_duplicates(
+    data: pd.DataFrame, id_col: str, dedup_policy: str, origin_col: str
+) -> pd.DataFrame:
     """Apply the duplicate-id policy. Default 'error' raises (no silent data mutation).
 
-    'keep-first' is the unbiased dedup; 'keep-most-recent' warns (it discards won-back
-    customers' earlier spells -- a selection bias that inflates survival).
+    'keep-first' keeps each id's EARLIEST-origin row (its first spell) -- the unbiased dedup;
+    'keep-most-recent' keeps the LATEST-origin row and warns (it discards won-back customers'
+    earlier spells -- a selection bias). Both choose by origin date, not by input row order, so
+    unsorted data cannot silently keep an arbitrary spell; row order only breaks origin ties.
+    Kept rows stay in their input order.
     """
     if dedup_policy not in _DEDUP_POLICIES:
         raise TenureValidationError(
@@ -65,7 +70,9 @@ def _resolve_duplicates(data: pd.DataFrame, id_col: str, dedup_policy: str) -> p
             stacklevel=3,
         )
     keep = "last" if dedup_policy == "keep-most-recent" else "first"
-    return data.drop_duplicates(subset=id_col, keep=keep).reset_index(drop=True)
+    origin = pd.to_datetime(data[origin_col], errors="raise").to_numpy()
+    by_origin = data.iloc[np.argsort(origin, kind="stable")]
+    return by_origin.drop_duplicates(subset=id_col, keep=keep).sort_index().reset_index(drop=True)
 
 
 def _build_covariate_mappings(data: pd.DataFrame, covariate_cols) -> dict:
@@ -418,7 +425,7 @@ class StudyDesign:
             required.append(entry_col)
         _check_columns(df, required)
 
-        data = _resolve_duplicates(df.reset_index(drop=True), id_col, dedup_policy)
+        data = _resolve_duplicates(df.reset_index(drop=True), id_col, dedup_policy, origin_col)
 
         active_as_of_ts = _coerce_ts(active_as_of, "active_as_of")
         if active_as_of_ts is None:
@@ -492,7 +499,7 @@ class StudyDesign:
                 f"status_map values must be in {_VALID_INTENTS}; got {sorted(bad_intents)}."
             )
 
-        data = _resolve_duplicates(df.reset_index(drop=True), id_col, dedup_policy)
+        data = _resolve_duplicates(df.reset_index(drop=True), id_col, dedup_policy, origin_col)
 
         active_as_of_ts = _coerce_ts(active_as_of, "active_as_of")
         if active_as_of_ts is None:
