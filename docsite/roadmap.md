@@ -41,13 +41,12 @@ margins can now be a schedule by period, differ by group, or be set per customer
 change can be scheduled from today. See [the tutorial](tutorials/retention-and-ltv.md#margins-that-change-plan-prices-intro-offers-price-rises).
 Ships in the next release.
 
-### Resubscribers
+### Resubscribers -- done, unreleased
 
-People cancel and come back, and in streaming they do it a lot. Today a repeated customer ID is
-blocked with guidance to analyze by subscription or apply a dedup policy -- statistically right,
-but it answers "what is a subscription worth," not "what is a customer worth." Planned first: a
-documented recipe and a gallery example covering both readings. Formal recurrent-event
-estimators stay after 1.0.
+People cancel and come back, and in streaming they do it a lot. The gallery page
+[Customers who come back](gallery/customers-who-come-back.md) covers both readings -- what a
+subscription is worth and what a customer is worth, comebacks included -- plus the comeback
+rate that quietly undercounts. Formal recurrent-event estimators stay after 1.0.
 
 ### Evidence on real data
 

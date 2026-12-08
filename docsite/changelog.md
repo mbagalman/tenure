@@ -19,6 +19,19 @@ Audit check IDs (TNR001-TNR005, VAL001-VAL003) are a stable public contract acro
   counts a schedule from today instead of from signup, for planned price changes. A plain number
   gives bit-identical results to before. `SummaryReport.metadata` and `ResidualLTV.metadata`
   record the margin specification (`period_margin`, plus `margin_clock` for residual LTV).
+- **Gallery: [Customers who come back](gallery/customers-who-come-back.md)** (T-03). Resubscribers,
+  end to end on synthetic data with known truth: why repeated customer ids are refused,
+  subscription-level curves split into first vs returning subscriptions, time-to-return as a
+  censored survival question (the naive comeback rate undercounts), and customer value with
+  win-backs included -- first subscription only misses a quarter of it, a pooled curve over a
+  third.
+
+### Changed
+
+- `dedup_policy="keep-first"` / `"keep-most-recent"` now choose each id's earliest / latest row
+  **by origin date**, as their names say. They previously kept the first / last row in input
+  order, so unsorted data could keep an arbitrary subscription. Results change only for input
+  that was not already sorted by origin within each id.
 
 ## [0.9.1] -- 2026-12-07
 
