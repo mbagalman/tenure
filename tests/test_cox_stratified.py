@@ -137,11 +137,10 @@ def test_scoring_stratified_pairs_each_customer_with_own_curve():
     scores = tenure.churn_risk_scores(strat, horizon=365.0).table.set_index("id")
     table = design.derive().set_index("id")
     sample = table.groupby("plan").head(15).index  # both strata, interleaved in input order
-    encoded = strat.encode_for_prediction(design).set_axis(design.derive()["id"])
+    covariates = [*design.covariate_cols]
     for cid in sample:
-        # Same lifelines call scoring makes (times=[h], which interpolates), one row at a time.
-        one = strat.fitter.predict_survival_function(encoded.loc[[cid]], times=[365.0])
-        want = float(one.iloc[0, 0])
+        # One profile per call (no reordering possible), read off its step curve (T-13).
+        want = _single_row_survival(strat, table.loc[[cid], covariates], 365.0)
         assert scores.loc[cid, "survival_at_horizon"] == pytest.approx(want, rel=1e-12)
 
 

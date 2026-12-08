@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import numpy as np
 import pandas as pd
+import pytest
 
 import tenure
 from tenure import CoxPH, StudyDesign
@@ -58,12 +59,43 @@ def test_risk_score_matches_lifelines_partial_hazard():
     assert np.allclose(scores.table["risk_score"].to_numpy(), expected, atol=1e-9)
 
 
-def test_survival_at_horizon_matches_lifelines():
+def test_survival_at_horizon_reads_the_step_curve():
+    # T-13: survival_at_horizon uses the right-continuous step curve, like every other output.
+    # Independent oracle: the Breslow baseline cumulative hazard stepped by hand at the last event
+    # time <= h, then S_i(h) = exp(-H0(h) * partial_hazard_i) (lifelines' own composition).
     cox = _fit()
-    scores = tenure.churn_risk_scores(cox, horizon=180.0)
+    h = 180.0
+    scores = tenure.churn_risk_scores(cox, horizon=h)
     encoded = cox.encode_for_prediction(cox.design)
-    expected = cox.fitter.predict_survival_function(encoded, times=[180.0]).iloc[0].to_numpy()
-    assert np.allclose(scores.table["survival_at_horizon"].to_numpy(), expected, atol=1e-9)
+    bch = cox.fitter.baseline_cumulative_hazard_.iloc[:, 0]
+    h0 = float(bch[bch.index <= h].iloc[-1])
+    partial = cox.fitter.predict_partial_hazard(encoded).to_numpy(dtype=float)
+    expected = np.exp(-h0 * partial)
+    got = scores.table["survival_at_horizon"].to_numpy()
+    assert np.allclose(got, expected, rtol=1e-10, atol=0)
+    # ... and it is NOT lifelines' interpolated times=[h] value (the pre-0.9.3 convention).
+    interpolated = cox.fitter.predict_survival_function(encoded, times=[h]).iloc[0].to_numpy()
+    assert np.abs(got - interpolated).max() > 1e-6
+
+
+def test_survival_at_horizon_matches_predict_survival_curves():
+    # The same number a user reads off CoxPH.predict_survival(...) with retention_at.
+    cox = _fit()
+    scores = tenure.churn_risk_scores(cox, horizon=365.0).table
+    raw = cox.design.derive()
+    for i in [0, 7, 123, 599]:
+        curve = cox.predict_survival(raw.iloc[[i]][["tier", "age"]])
+        want = float(tenure.retention_at(curve, [365.0])["retention"].iloc[0])
+        assert scores["survival_at_horizon"].iloc[i] == pytest.approx(want, rel=1e-12)
+
+
+def test_horizon_before_first_event_is_full_survival():
+    cox = _fit()
+    first = float(cox.fitter.baseline_cumulative_hazard_.index.min())
+    scores = tenure.churn_risk_scores(cox, horizon=first / 2 if first > 0 else 0.0)
+    assert (scores.table["survival_at_horizon"] <= 1.0).all()
+    if first > 0:
+        assert (scores.table["survival_at_horizon"] == 1.0).all()
 
 
 def test_percentile_is_a_clean_rank():

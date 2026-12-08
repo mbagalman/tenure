@@ -44,6 +44,26 @@ def predict_survival_aligned(fitter, encoded: pd.DataFrame, times=None) -> pd.Da
     return predicted.loc[:, list(range(len(frame)))]
 
 
+def survival_at_step(fitter, encoded: pd.DataFrame, t: float, chunk: int = 2000) -> np.ndarray:
+    """Each row's predicted survival at ``t``, read off the right-continuous STEP curve.
+
+    The value at the last baseline time at or before ``t`` (1.0 before the first) -- the same
+    convention as every other Tenure output. Deliberately not lifelines'
+    ``predict_survival_function(times=[t])``, which interpolates the baseline linearly between
+    event times. Chunked so memory stays at ``chunk x n_times``.
+    """
+    out = np.empty(len(encoded), dtype=float)
+    for start in range(0, len(encoded), chunk):
+        part = encoded.iloc[start : start + chunk]
+        predicted = predict_survival_aligned(fitter, part)
+        times = predicted.index.to_numpy(dtype=float)
+        idx = int(np.searchsorted(times, float(t), side="right")) - 1
+        out[start : start + len(part)] = (
+            predicted.iloc[idx].to_numpy(dtype=float) if idx >= 0 else 1.0
+        )
+    return out
+
+
 @dataclass
 class CoxDiagnosticReport:
     """Proportional-hazards diagnostic: a tidy per-covariate table plus pass/fail helpers."""

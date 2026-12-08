@@ -11,7 +11,7 @@ from dataclasses import dataclass, field
 import pandas as pd
 
 from tenure._frame import ID
-from tenure.estimators.cox import predict_survival_aligned
+from tenure.estimators.cox import survival_at_step
 from tenure.exceptions import TenureValidationError
 from tenure.outputs._common import audit_verdict
 
@@ -47,7 +47,9 @@ def churn_risk_scores(cox, design=None, *, horizon: float = 365.0, audit_report=
     risk_percentile]`:
     - ``risk_score`` = Cox partial hazard ratio exp(beta^T X), i.e. lifelines
       predict_partial_hazard (higher = riskier).
-    - ``survival_at_horizon`` = predicted survival probability at ``horizon``.
+    - ``survival_at_horizon`` = predicted survival probability at ``horizon``, read off the
+      step curve (the value at the last event time at or before ``horizon``) -- the same
+      convention as ``retention_at`` and ``CoxPH.predict_survival``.
     - ``risk_percentile`` = ``rank(pct=True)`` of risk_score within the cohort, in [0, 1].
     """
     if not hasattr(getattr(cox, "fitter", None), "predict_survival_function"):
@@ -62,8 +64,7 @@ def churn_risk_scores(cox, design=None, *, horizon: float = 365.0, audit_report=
     encoded = cox.encode_for_prediction(design)
 
     risk_score = cox.fitter.predict_partial_hazard(encoded).to_numpy(dtype=float)
-    survival = predict_survival_aligned(cox.fitter, encoded, times=[float(horizon)])
-    survival_at_horizon = survival.iloc[0].to_numpy(dtype=float)
+    survival_at_horizon = survival_at_step(cox.fitter, encoded, float(horizon))
 
     scores = pd.DataFrame(
         {

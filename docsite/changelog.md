@@ -28,6 +28,13 @@ Audit check IDs (TNR001-TNR006, VAL001-VAL003) are a stable public contract acro
 
 ### Changed
 
+- **`churn_risk_scores` reads `survival_at_horizon` off the step curve** (T-13). It previously
+  asked lifelines for `times=[horizon]`, which interpolates the baseline linearly between event
+  times; every other Tenure output (`retention_at`, `CoxPH.predict_survival`, RMST, LTV,
+  `residual_ltv`, validation) reads the right-continuous step curve. Now all agree: a customer's
+  `survival_at_horizon` equals `retention_at` on their own `predict_survival` curve. Values
+  change slightly (typically well under 1%) whenever the horizon falls between event times;
+  `risk_score` and `risk_percentile` are unchanged.
 - The [Telco gallery page](gallery/telco-churn.md) now shows both readings of its churn label:
   the "last month" reading passes the audit but gives impossible retention, and the standard
   reading proceeds with TNR006 on the record (its chart now carries the caveat stamp).
