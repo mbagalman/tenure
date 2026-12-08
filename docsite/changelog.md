@@ -9,6 +9,13 @@ Audit check IDs (TNR001-TNR005, VAL001-VAL003) are a stable public contract acro
 
 ## [Unreleased]
 
+## [0.9.2] -- 2026-12-08
+
+Margin schedules, a resubscriber walkthrough, and an audit that says what it could not check.
+**If you rely on `audit()` coming back silent:** a design without `analysis_start` now lists
+TNR001 / TNR002 as *not evaluated*, and TNR001 can now block a design that declares
+`includes_pre_entry_churners=False` without modeling delayed entry (see Changed).
+
 ### Added
 
 - **Margins that change** (T-02). `period_margin` in `survival_weighted_ltv`, `residual_ltv` and
@@ -358,7 +365,8 @@ with the study-design audit as the hero feature.
 - Packaging: MIT license, pyproject/hatchling, ruff, pytest, GitHub Actions (Linux + Windows),
   Python 3.10+.
 
-[Unreleased]: https://github.com/mbagalman/tenure/compare/v0.9.1...HEAD
+[Unreleased]: https://github.com/mbagalman/tenure/compare/v0.9.2...HEAD
+[0.9.2]: https://github.com/mbagalman/tenure/releases/tag/v0.9.2
 [0.9.1]: https://github.com/mbagalman/tenure/releases/tag/v0.9.1
 [0.9.0]: https://github.com/mbagalman/tenure/releases/tag/v0.9.0
 [0.5.1]: https://github.com/mbagalman/tenure/releases/tag/v0.5.1

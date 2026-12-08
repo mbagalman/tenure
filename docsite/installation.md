@@ -34,7 +34,7 @@ pip install -e ".[docs]"   # mkdocs-material + mkdocstrings, to build this docum
 
 ```python
 import tenure
-print(tenure.__version__)            # 0.9.1
+print(tenure.__version__)            # 0.9.2
 
 # Run the built-in demo end to end -- no data of your own needed.
 result = tenure.naive_vs_corrected_demo()

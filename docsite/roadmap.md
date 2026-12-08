@@ -18,7 +18,7 @@ decides the 1.0 surface.
 | v0.3 | Time-varying data | Interval (start-stop) designs, time-varying Cox, immortal-time prevention, landmarking |
 | v0.4 | Validation | Out-of-time holdout, C-index, IPCW Brier / IBS, calibration |
 | v0.5 | Adoption | Left-truncation-aware log-rank, parametric survival, stratified Cox, hybrid curves, panel-aware cross-validation |
-| v0.9 | 1.0 candidate | API freeze review and stability policy, vectorized log-rank, example gallery, PyPI release; 0.9.1 adds per-customer residual LTV and fixes stratified Cox predictions |
+| v0.9 | 1.0 candidate | API freeze review and stability policy, vectorized log-rank, example gallery, PyPI release; 0.9.1 adds per-customer residual LTV and fixes stratified Cox predictions; 0.9.2 adds margin schedules, the resubscriber walkthrough, and "not evaluated" audit results |
 
 The [changelog](changelog.md) has the detail for each release.
 
@@ -34,14 +34,13 @@ about them? [`residual_ltv`](reference/outputs.md) now answers it, per customer,
 current tenure (and covariates, with a Cox model), with the same horizon-support honesty as cohort
 LTV. See the [changelog](changelog.md).
 
-### Margins that change over time -- done, unreleased
+### Margins that change over time -- shipped in 0.9.2
 
 Real subscriptions have introductory pricing, plan-specific prices, and price increases. LTV
 margins can now be a schedule by period, differ by group, or be set per customer, and a price
 change can be scheduled from today. See [the tutorial](tutorials/retention-and-ltv.md#margins-that-change-plan-prices-intro-offers-price-rises).
-Ships in the next release.
 
-### Resubscribers -- done, unreleased
+### Resubscribers -- shipped in 0.9.2
 
 People cancel and come back, and in streaming they do it a lot. The gallery page
 [Customers who come back](gallery/customers-who-come-back.md) covers both readings -- what a
@@ -54,20 +53,19 @@ The gallery leans on synthetic data with known truth, which is the only way to *
 correction is right. It needs a companion: a public dataset where the audit catches a real
 design problem, start to finish.
 
-### Saying plainly what the audit can and cannot see -- done, unreleased
+### Saying plainly what the audit can and cannot see -- shipped in 0.9.2
 
 Several checks depend on facts only you know -- most importantly, how far back your event
 history actually reaches. The audit forces that question; it cannot answer it for you. The
 [audit catalog](audit-catalog.md#what-the-audit-sees-and-what-you-must-tell-it) now says which
 checks read the data and which need your declaration, and a check that is missing its
-declaration is reported *not evaluated* instead of being skipped silently. Ships in the next
-release.
+declaration is reported *not evaluated* instead of being skipped silently.
 
-### Spotting a window cut from the data -- under consideration
+### Spotting a window cut from the data -- planned for 1.0
 
 Some window cuts do leave a trace: a long stretch of signups with no recorded churn at all,
 then churn appearing abruptly on one date. A data-driven check could flag that pattern as
-evidence (not proof) and point at the date. Being weighed for 1.0.
+evidence (not proof) and point at the date.
 
 ### How Tenure relates to other tools
 
