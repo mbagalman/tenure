@@ -9,6 +9,17 @@ Audit check IDs (TNR001-TNR005, VAL001-VAL003) are a stable public contract acro
 
 ## [Unreleased]
 
+### Added
+
+- **Margins that change** (T-02). `period_margin` in `survival_weighted_ltv`, `residual_ltv` and
+  `summarize` now also accepts a schedule (a list: the margin in each period, the last value
+  continuing -- intro offers, loyalty pricing), a mapping of curve group to number or schedule
+  (plan prices), and, for `residual_ltv`, a `Series` indexed by customer id (each customer's own
+  price; also how plan prices work with a Cox model). `residual_ltv(margin_clock="forward")`
+  counts a schedule from today instead of from signup, for planned price changes. A plain number
+  gives bit-identical results to before. `SummaryReport.metadata` and `ResidualLTV.metadata`
+  record the margin specification (`period_margin`, plus `margin_clock` for residual LTV).
+
 ## [0.9.1] -- 2026-12-07
 
 A correctness patch for stratified Cox models, plus the first of the pre-1.0 roadmap features.

@@ -34,11 +34,12 @@ about them? [`residual_ltv`](reference/outputs.md) now answers it, per customer,
 current tenure (and covariates, with a Cox model), with the same horizon-support honesty as cohort
 LTV. See the [changelog](changelog.md).
 
-### Margins that change over time
+### Margins that change over time -- done, unreleased
 
-LTV currently takes one flat margin per period. Real subscriptions have introductory pricing,
-plan-specific prices, and price increases. Planned: margins that can differ by group and by
-period.
+Real subscriptions have introductory pricing, plan-specific prices, and price increases. LTV
+margins can now be a schedule by period, differ by group, or be set per customer, and a price
+change can be scheduled from today. See [the tutorial](tutorials/retention-and-ltv.md#margins-that-change-plan-prices-intro-offers-price-rises).
+Ships in the next release.
 
 ### Resubscribers
 

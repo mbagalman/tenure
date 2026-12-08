@@ -172,6 +172,45 @@ With a fitted `CoxPH`, each customer gets their own curve from their covariates 
 group curve: `tenure.residual_ltv(cox, period_margin=12.0, horizon=365.0)` (the design defaults
 to the model's training design). The same support rules apply to the Cox baseline.
 
+## Margins that change: plan prices, intro offers, price rises
+
+Real subscriptions rarely earn one flat margin. `period_margin` takes more than a number, in both
+`survival_weighted_ltv` and `residual_ltv` (and `summarize`, which records what you passed):
+
+```python
+# Plan prices, with a three-month intro offer on premium. A list is a schedule by period of
+# tenure; its last value continues for good.
+prices = {"basic": 7.99, "standard": 11.99, "premium": [5.99] * 3 + [15.99]}
+print(tenure.survival_weighted_ltv(hyb, period_margin=prices, horizon=730.0))
+
+# Current customers on their plan prices, with a 2-dollar rise for everyone in six months.
+# margin_clock="forward" counts a schedule's periods from today instead of from signup.
+rise = {plan: [p] * 6 + [p + 2.0] for plan, p in [("basic", 7.99), ("standard", 11.99),
+                                                    ("premium", 15.99)]}
+value = tenure.residual_ltv(
+    hyb, study, by="plan", period_margin=rise, horizon=365.0, margin_clock="forward",
+)
+print(value.metadata["total_residual_ltv"])
+```
+
+| `period_margin` | Means | Typical use |
+|---|---|---|
+| `12.0` | the same margin every period | one price |
+| `[5.99] * 3 + [15.99]` | a schedule; the last value continues | intro offer, loyalty discount, planned rise |
+| `{"basic": 7.99, "premium": [...]}` | one number or schedule per curve group | plan prices |
+| a `Series` indexed by customer id | each customer's own margin (`residual_ltv` only) | what each customer actually pays |
+
+For `residual_ltv` a schedule counts **tenure** periods by default -- a customer now in month two
+of a three-month intro pays one more intro month, and a customer past it pays full price. With
+`margin_clock="forward"` it counts periods **from today**, the natural way to write a planned
+price change. A Cox model has no groups, so give it plan prices per customer:
+`period_margin=df.set_index("customer_id")["plan"].map(plan_prices)`.
+
+!!! warning "Prices do not move the curve"
+    The survival curve was fit on past behavior and knows nothing about the margins you pass. A
+    price rise usually raises churn too; these values do not include that response. Treat a
+    price-change scenario as "if retention holds", and model the churn response separately.
+
 ## One report for all of it
 
 [`summarize`](../reference/outputs.md) bundles retention, RMST, and LTV into a single

@@ -21,6 +21,7 @@ from __future__ import annotations
 
 import math
 import warnings
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -43,6 +44,8 @@ from tenure.outputs._common import (
     audit_verdict,
     period_length_in_units,
 )
+from tenure.outputs._margin import describe as describe_margin
+from tenure.outputs._margin import schedule_matrix
 
 _RESIDUAL_COLUMNS = [
     "id",
@@ -88,13 +91,14 @@ def residual_ltv(
     model: Any,
     design: Any = None,
     *,
-    period_margin: float,
+    period_margin: float | Sequence[float] | Mapping[str, Any] | pd.Series,
     horizon: float,
     discount_rate: float = 0.0,
     period: str = "month",
     by: str | list[str] | None = None,
     min_at_risk: int = DEFAULT_MIN_AT_RISK,
     audit_report: Any = None,
+    margin_clock: str = "tenure",
 ) -> ResidualLTV:
     """Remaining value of each current customer over the next ``horizon``, from where they are now.
 
@@ -127,6 +131,13 @@ def residual_ltv(
         design: The ``StudyDesign`` holding the customers to value. Defaults to the Cox model's
             training design; required for grouped estimators (they do not keep their design).
         period_margin: Contribution margin earned per ``period`` a customer stays, in currency.
+            A number applies to every period. A sequence is a schedule: element ``m`` is the
+            margin in period ``m`` and the last value continues; ``margin_clock`` says what the
+            periods count. A mapping gives each curve group its own number or schedule (plan
+            prices) and must cover every group. A ``pandas.Series`` indexed by customer id gives
+            each customer their own margin -- e.g. what they pay today -- and is how plan prices
+            work with a Cox model, which has no groups:
+            ``df.set_index("customer_id")["plan"].map({"basic": 7.99, "premium": 15.99})``.
         horizon: Forward window from today, in the design's ``time_unit`` (e.g. 365 days).
         discount_rate: Per-period discount rate; period ``m`` from today is discounted by
             ``(1 + discount_rate) ** (-m)``. Default ``0.0``.
@@ -136,6 +147,12 @@ def residual_ltv(
             needed for a single-curve estimator or a Cox model.
         min_at_risk: Minimum at-risk count for a tenure to count as supported.
         audit_report: The design's ``AuditReport``, recorded as provenance in metadata.
+        margin_clock: What a schedule's periods count. ``"tenure"`` (default): periods since
+            each customer's signup, for tenure-based pricing such as an intro offer --
+            ``[4.99] * 3 + [11.99]`` charges a customer now in month 2 one more intro month.
+            ``"forward"``: periods from today, for a planned price change --
+            ``[11.99] * 6 + [13.99]`` is a rise in six months for everyone. The survival curve
+            does not know about prices, so a price change's own effect on churn is not included.
 
     Returns:
         A :class:`ResidualLTV`. ``.table`` has one row per current customer: ``id``, ``group``
@@ -145,7 +162,7 @@ def residual_ltv(
         ``total_residual_ltv`` (the sum over customers with a value -- it EXCLUDES ``NaN`` rows),
         and the audit verdict.
     """
-    requested = _validate_inputs(period_margin, horizon, discount_rate)
+    requested = _validate_inputs(horizon, discount_rate, margin_clock)
     if isinstance(model, TimeVaryingCox):
         raise TenureValidationError(
             "residual_ltv does not support TimeVaryingCox: a customer's future value depends on "
@@ -172,21 +189,15 @@ def residual_ltv(
         )
     rows = table.loc[current]
     t0 = rows[EXIT].to_numpy(dtype=float)
+    ids = rows[ID].to_numpy()
 
     if is_cox:
         time_unit = design.time_unit
-        length = period_length_in_units(period, time_unit)
-        positions = np.flatnonzero(current)
-        value, eff, groups = _cox_values(
-            model,
-            design,
-            positions,
-            t0,
-            requested,
-            length,
-            period_margin,
-            discount_rate,
-            min_at_risk,
+        groups = np.full(len(t0), None, dtype=object)
+        margins = schedule_matrix(period_margin, groups=None, ids=ids)
+        terms = _terms(requested, period, time_unit, discount_rate, margin_clock)
+        value, eff = _cox_values(
+            model, design, np.flatnonzero(current), t0, margins, terms, min_at_risk
         )
     else:
         survival = as_survival(model)
@@ -196,17 +207,16 @@ def residual_ltv(
                 f"time_unit mismatch: the curves are in {time_unit!r} but the design's tenures "
                 f"are in {design.time_unit!r}. Fit and value on the same clock."
             )
-        length = period_length_in_units(period, time_unit)
         groups = _assign_groups(survival, rows, by)
-        value, eff = _grouped_values(
-            survival, groups, t0, requested, length, period_margin, discount_rate, min_at_risk
-        )
+        margins = schedule_matrix(period_margin, groups=groups, ids=ids)
+        terms = _terms(requested, period, time_unit, discount_rate, margin_clock)
+        value, eff = _grouped_values(survival, groups, t0, margins, terms, min_at_risk)
 
     truncated = eff < requested - 1e-9
     unsupported = np.isnan(value)
     out = pd.DataFrame(
         {
-            "id": rows[ID].to_numpy(),
+            "id": ids,
             "group": groups,
             "current_tenure": t0,
             "requested_horizon": requested,
@@ -226,7 +236,8 @@ def residual_ltv(
         "horizon": requested,
         "time_unit": time_unit,
         "period": period,
-        "period_margin": float(period_margin),
+        "period_margin": describe_margin(period_margin),
+        "margin_clock": margin_clock,
         "discount_rate": float(discount_rate),
         "model": type(model).__name__,
         "as_of": None if design.active_as_of is None else str(design.active_as_of.date()),
@@ -241,12 +252,23 @@ def residual_ltv(
     return ResidualLTV(table=out, metadata=metadata)
 
 
-def _validate_inputs(period_margin, horizon, discount_rate) -> float:
+def _terms(requested, period, time_unit, discount_rate, margin_clock) -> _Terms:
+    return _Terms(
+        requested=requested,
+        length=period_length_in_units(period, time_unit),
+        discount=float(discount_rate),
+        clock=margin_clock,
+    )
+
+
+def _validate_inputs(horizon, discount_rate, margin_clock) -> float:
     requested = float(horizon)
     if not math.isfinite(requested) or requested <= 0.0:
         raise TenureValidationError(f"horizon must be finite and > 0; got {horizon!r}.")
-    if not math.isfinite(float(period_margin)):
-        raise TenureValidationError(f"period_margin must be finite; got {period_margin!r}.")
+    if margin_clock not in ("tenure", "forward"):
+        raise TenureValidationError(
+            f"margin_clock must be 'tenure' or 'forward'; got {margin_clock!r}."
+        )
     if not math.isfinite(float(discount_rate)) or float(discount_rate) <= -1.0:
         raise TenureValidationError(
             f"discount_rate must be finite and > -1; got {discount_rate!r}."
@@ -308,22 +330,43 @@ def _assign_groups(survival, rows: pd.DataFrame, by) -> np.ndarray:
     return labels.to_numpy(dtype=object)
 
 
-def _window_value(area_at, s_now, t0, cap, requested, length, margin, discount):
+@dataclass(frozen=True)
+class _Terms:
+    """The valuation terms shared by every customer."""
+
+    requested: float  # forward window, in the time unit
+    length: float  # one margin period, in the time unit
+    discount: float  # per-period rate, periods counted from today
+    clock: str  # what a margin schedule's periods count: "tenure" or "forward"
+
+
+def _window_value(area_at, s_now, t0, cap, margins, terms: _Terms):
     """Shared core: per-customer discounted, conditional, survival-weighted margin.
 
-    ``area_at(B)`` returns the cumulative area under each customer's S from 0 to the points in
-    ``B`` (shape ``(n, periods + 1)``); differences of it give each period's integral exactly.
+    ``margins`` holds one schedule row per customer. The window ``[t0, end]`` is cut at every
+    forward period boundary (``t0 + k L``, where the discount steps) and, for a tenure-clock
+    schedule, at every tenure where the margin changes (``j L``). Each resulting segment has one
+    margin and one discount factor, and its exact integral comes from differences of
+    ``area_at``, the cumulative area under each customer's S from tenure 0.
     """
-    end = np.minimum(t0 + requested, cap)
+    length = terms.length
+    end = np.minimum(t0 + terms.requested, cap)
     eff = np.maximum(end - t0, 0.0)
-    n_periods = max(int(math.ceil(requested / length)), 1)
-    steps = np.arange(n_periods + 1, dtype=float) * length
-    # Clipped at the support end; a customer already past it (end < t0) gets all-equal bounds,
-    # i.e. zero-width periods, and is then reported as NaN below.
-    bounds = np.minimum(t0[:, None] + steps[None, :], end[:, None])
-    per_period = np.diff(area_at(bounds), axis=1)
-    weights = (1.0 + discount) ** (-np.arange(n_periods, dtype=float))
-    raw = (margin / length) * (per_period * weights[None, :]).sum(axis=1)
+    n_periods = max(int(math.ceil(terms.requested / length)), 1)
+    points = t0[:, None] + np.arange(n_periods + 1, dtype=float)[None, :] * length
+    if terms.clock == "tenure" and margins.shape[1] > 1:
+        changes = np.arange(1, margins.shape[1], dtype=float) * length
+        points = np.concatenate([points, np.broadcast_to(changes, (len(t0), len(changes)))], 1)
+    # Confined to [t0, end]. A customer already past support (end < t0) gets all-equal points,
+    # i.e. zero-width segments, and is reported as NaN below.
+    points = np.sort(np.minimum(np.maximum(points, t0[:, None]), end[:, None]), axis=1)
+    pieces = np.diff(area_at(points), axis=1)
+    mid = (points[:, :-1] + points[:, 1:]) / 2.0
+    forward = np.clip(np.floor((mid - t0[:, None]) / length), 0, n_periods - 1)
+    index = np.floor(mid / length) if terms.clock == "tenure" else forward
+    index = np.clip(index, 0, margins.shape[1] - 1).astype(int)
+    margin = np.take_along_axis(margins, index, axis=1)
+    raw = (pieces * margin * (1.0 + terms.discount) ** (-forward)).sum(axis=1) / length
     supported = (eff > 0.0) & (s_now > 0.0)
     value = np.where(supported, raw / np.where(s_now > 0.0, s_now, 1.0), np.nan)
     return value, np.where(supported, eff, 0.0)
@@ -396,7 +439,7 @@ def _curve_area(curve: GroupCurve):
     return generic_area
 
 
-def _grouped_values(survival, groups, t0, requested, length, margin, discount, min_at_risk):
+def _grouped_values(survival, groups, t0, margins, terms, min_at_risk):
     value = np.full(len(t0), np.nan)
     eff = np.zeros(len(t0))
     for label in pd.unique(groups):
@@ -405,12 +448,12 @@ def _grouped_values(survival, groups, t0, requested, length, margin, discount, m
         s_now = curve.at(t0[mask])[0]
         cap = curve.effective_horizon(np.inf, min_at_risk)
         value[mask], eff[mask] = _window_value(
-            _curve_area(curve), s_now, t0[mask], cap, requested, length, margin, discount
+            _curve_area(curve), s_now, t0[mask], cap, margins[mask], terms
         )
     return value, eff
 
 
-def _cox_values(model, design, positions, t0, requested, length, margin, discount, min_at_risk):
+def _cox_values(model, design, positions, t0, margins, terms, min_at_risk):
     """Per-customer curves from the Cox model, in chunks; same support cap as predict_survival."""
     risk_times, n_at_risk, last_event_time = model._support
     support = GroupCurve(
@@ -449,7 +492,5 @@ def _cox_values(model, design, positions, t0, requested, length, margin, discoun
         t_chunk = t0[chunk]
         j_now = np.clip(np.searchsorted(times, t_chunk, side="right") - 1, 0, None)
         s_now = surv[np.arange(len(t_chunk)), j_now]
-        value[chunk], eff[chunk] = _window_value(
-            area, s_now, t_chunk, cap, requested, length, margin, discount
-        )
-    return value, eff, np.full(len(t0), None, dtype=object)
+        value[chunk], eff[chunk] = _window_value(area, s_now, t_chunk, cap, margins[chunk], terms)
+    return value, eff

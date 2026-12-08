@@ -14,6 +14,7 @@ import pandas as pd
 
 from tenure.audit.checks.tnr005_horizon_support import evaluate_horizon_support
 from tenure.outputs._common import DEFAULT_HORIZONS, DEFAULT_MIN_AT_RISK, as_survival
+from tenure.outputs._margin import describe as describe_margin
 from tenure.outputs.ltv import survival_weighted_ltv
 from tenure.outputs.retention import retention_at, rmst
 
@@ -73,7 +74,7 @@ class SummaryReport:
 def summarize(
     estimator,
     *,
-    period_margin: float,
+    period_margin,
     ltv_horizon: float,
     horizons=DEFAULT_HORIZONS,
     period: str = "month",
@@ -85,7 +86,8 @@ def summarize(
     """Assemble retention-at-horizons, RMST, and LTV into one self-documenting report.
 
     ``horizons`` accepts a sequence or a scalar; ``horizons=[]`` yields a report with RMST/LTV
-    only (no retention columns). ``horizons=()`` etc. likewise.
+    only (no retention columns). ``horizons=()`` etc. likewise. ``period_margin`` takes every form
+    :func:`survival_weighted_ltv` accepts (a number, a schedule, or a mapping by group).
     """
     survival = as_survival(estimator)
     # np.asarray first: a scalar string like "30" must become [30.0], never iterate to
@@ -140,6 +142,7 @@ def summarize(
         "horizons": horizons,
         "currency": currency,
         "period": period,
+        "period_margin": describe_margin(period_margin),
         "ltv_horizon_requested": float(ltv_horizon),
         "discount_rate": float(discount_rate),
         "min_at_risk": int(min_at_risk),
