@@ -138,6 +138,40 @@ print(tenure.survival_weighted_ltv(
     multiply a daily survival probability by a monthly margin -- a classic and silent error. State
     your `period` and Tenure does the alignment.
 
+## What are your current customers worth?
+
+Cohort LTV answers "what is a new signup worth". The question a customer-value project usually
+ends on is different: what is each customer you *already have* worth from here? Someone who has
+stayed two years has already survived the early churn, so their future follows the
+**conditional** survival `S(t0 + u) / S(t0)` from their current tenure `t0` -- the cohort curve
+would undervalue them, and overvalue a customer who joined last week.
+[`residual_ltv`](../reference/outputs.md) values every current customer that way:
+
+```python
+value = tenure.residual_ltv(
+    hyb, study, by="plan",     # each customer on their plan's curve, from their own tenure
+    period_margin=12.0, horizon=365.0, period="month",
+)
+print(value.table.head())       # id, group, current_tenure, effective_horizon, residual_ltv, ...
+print(value.metadata["total_residual_ltv"])     # the book's value over the next year
+```
+
+Only customers still active at the snapshot are valued; churners and early non-churn exits are
+left out and counted in `.metadata`. Discounting runs from today. A brand-new customer
+(`t0 = 0`) gets exactly the cohort LTV.
+
+Here the curve matters more than anywhere else. Your longest-tenured customers sit at the edge of
+the data, where a Kaplan-Meier curve has no support. Valued on `km`, their window is truncated
+(`truncated=True`, shorter `effective_horizon`), and anyone already past the supported tenure
+gets `NaN` rather than a made-up number -- with a [TNR005](../audit-catalog.md) warning, because
+values over different windows are not comparable. That is why the example uses the hybrid
+curve: its parametric tail values every customer over the full year, and inside the data window
+it *is* the Kaplan-Meier curve.
+
+With a fitted `CoxPH`, each customer gets their own curve from their covariates instead of a
+group curve: `tenure.residual_ltv(cox, period_margin=12.0, horizon=365.0)` (the design defaults
+to the model's training design). The same support rules apply to the Cox baseline.
+
 ## One report for all of it
 
 [`summarize`](../reference/outputs.md) bundles retention, RMST, and LTV into a single

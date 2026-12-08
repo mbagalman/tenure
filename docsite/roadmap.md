@@ -26,12 +26,13 @@ The [changelog](changelog.md) has the detail for each release.
 
 These are ordered by how much they matter to someone running a customer-value project.
 
-### Value of the customers you already have
+### Value of the customers you already have -- done, unreleased
 
-Today LTV is a cohort number measured from signup. The question most projects end on is
-different: what is each *current* subscriber worth from here, given how long they have already
-stayed and what we know about them? Planned: per-customer remaining value, conditional on
-current tenure and covariates, with the same horizon-support honesty as cohort LTV.
+Cohort LTV is measured from signup. The question most projects end on is different: what is each
+*current* subscriber worth from here, given how long they have already stayed and what we know
+about them? [`residual_ltv`](reference/outputs.md) now answers it, per customer, conditional on
+current tenure (and covariates, with a Cox model), with the same horizon-support honesty as cohort
+LTV. It ships in the next release; see the [changelog](changelog.md).
 
 ### Margins that change over time
 

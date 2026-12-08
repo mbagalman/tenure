@@ -226,6 +226,11 @@ hyb = tenure.hybrid_survival(km, para)
 # When the PH test flags a covariate, the remedy is one argument on the same design:
 strat = tenure.CoxPH(strata=["plan"]).fit(study)
 
+# What is each CURRENT customer worth over the next year? Conditional on how long they have
+# already stayed; the hybrid's parametric tail values even your longest-tenured customers.
+value = tenure.residual_ltv(hyb, study, by="plan", period_margin=12.0, horizon=365.0)
+print(value.table.head(), value.metadata["total_residual_ltv"])
+
 # Error bars on discrimination: folds never split a customer, and the per-fold C-index
 # honors delayed entry. Complements temporal_holdout (which stays the honest headline).
 res = tenure.cross_validate(lambda: tenure.CoxPH(), study, k=5)

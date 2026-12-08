@@ -34,9 +34,11 @@ from tenure.exceptions import (
 )
 from tenure.landmark import landmark
 from tenure.outputs import (
+    ResidualLTV,
     RiskScores,
     SummaryReport,
     churn_risk_scores,
+    residual_ltv,
     retention_at,
     rmst,
     summarize,
@@ -88,6 +90,8 @@ __all__ = [
     "retention_at",
     "rmst",
     "survival_weighted_ltv",
+    "residual_ltv",
+    "ResidualLTV",
     "summarize",
     "SummaryReport",
     "churn_risk_scores",

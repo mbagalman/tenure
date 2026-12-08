@@ -9,6 +9,23 @@ Audit check IDs (TNR001-TNR005, VAL001-VAL003) are a stable public contract acro
 
 ## [Unreleased]
 
+### Added
+
+- **`residual_ltv`** -- what each *current* customer is worth from here on. Values every customer
+  still active at the snapshot over a forward window, from their own current tenure, using the
+  conditional survival `S(t0 + u) / S(t0)`: someone who has already stayed two years is not
+  valued on the curve of a new signup. Period-correct and discounted from today; equal to
+  `survival_weighted_ltv` for a customer at tenure 0. Works per customer with `CoxPH`
+  (stratified included) and per group with `KaplanMeier`, `ParametricSurvival`, hybrid curves, or
+  any `SurvivalFunction`. Follows the same support rules as cohort LTV: a window past the curve's
+  supported tenure is truncated and flagged, a customer already beyond it gets `NaN` (never a
+  made-up number), and both raise a TNR005 warning; a parametric or hybrid tail values every
+  customer over the full window. Returns a `ResidualLTV` report (`.table` + `.metadata`, with
+  `to_csv`).
+- `StudyDesign.active_as_of`: the snapshot date is now kept on designs built by
+  `from_event_dates` and `from_status` (and carried into cross-validation folds), so customers
+  censored at the snapshot can be told apart from earlier non-churn exits.
+
 ### Fixed
 
 - **Stratified Cox predictions paired with the wrong rows.** For a stratified fit

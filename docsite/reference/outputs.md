@@ -13,6 +13,12 @@ interface (not estimator internals) and carries audit provenance.
 
 ::: tenure.outputs.ltv.survival_weighted_ltv
 
+## Residual LTV of current customers
+
+::: tenure.outputs.residual.residual_ltv
+
+::: tenure.outputs.residual.ResidualLTV
+
 ## Summary report
 
 ::: tenure.outputs.summary.summarize

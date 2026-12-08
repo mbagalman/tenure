@@ -174,6 +174,7 @@ class StudyDesign:
         n_unmapped: int = 0,
         unmapped_statuses: list | None = None,
         informative_censoring_statuses: list | None = None,
+        active_as_of: pd.Timestamp | None = None,
     ) -> None:
         self.canonical = canonical
         self.analysis_start = analysis_start
@@ -192,6 +193,9 @@ class StudyDesign:
         self.n_unmapped = n_unmapped
         self.unmapped_statuses = list(unmapped_statuses or [])
         self.informative_censoring_statuses = list(informative_censoring_statuses or [])
+        # Snapshot date (single-spell schemas). Subjects censored AT it are current customers;
+        # censored earlier means a non-churn exit (e.g. a migration), not a live customer.
+        self.active_as_of = active_as_of
         # Set True once audit() has run on this design; gates fitting when rows were silently
         # dropped (n_unmapped > 0) so the low-level path cannot bypass the design audit.
         self.audited = False
@@ -264,6 +268,7 @@ class StudyDesign:
         n_unmapped: int = 0,
         unmapped_statuses=None,
         informative_censoring_statuses=None,
+        active_as_of_ts=None,
     ) -> StudyDesign:
         """Shared finalizer: validate, derive tenures, and build the canonical table."""
         origin = pd.to_datetime(origin).reset_index(drop=True)
@@ -341,6 +346,7 @@ class StudyDesign:
             n_unmapped=n_unmapped,
             unmapped_statuses=unmapped_statuses,
             informative_censoring_statuses=informative_censoring_statuses,
+            active_as_of=active_as_of_ts,
         )
 
     @classmethod
@@ -442,6 +448,7 @@ class StudyDesign:
             time_unit=time_unit,
             attest_origin_correct=attest_origin_correct,
             attest_invariant_covariates=attest_invariant_covariates,
+            active_as_of_ts=active_as_of_ts,
         )
 
     @classmethod
@@ -534,6 +541,7 @@ class StudyDesign:
             n_unmapped=n_unmapped,
             unmapped_statuses=unmapped_statuses,
             informative_censoring_statuses=informative,
+            active_as_of_ts=active_as_of_ts,
         )
 
     @classmethod

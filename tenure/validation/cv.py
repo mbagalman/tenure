@@ -94,6 +94,7 @@ def _rebuild(design, rows: pd.DataFrame) -> StudyDesign:
         n_unmapped=design.n_unmapped,
         unmapped_statuses=list(design.unmapped_statuses),
         informative_censoring_statuses=list(design.informative_censoring_statuses),
+        active_as_of=getattr(design, "active_as_of", None),
     )
     # Carry the audit gate: panel_folds already required the parent to be estimable, so its folds
     # are too (a fresh __init__ resets audited=False, which would re-block an audited parent).
