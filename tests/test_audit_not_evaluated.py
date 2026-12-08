@@ -34,9 +34,10 @@ def _by_id(report):
 
 def test_window_cut_without_declarations_is_not_evaluated_not_clean_silence():
     report = tenure.audit(_design())
-    # Nothing fired, so clean stays True (no crying wolf) ...
-    assert report.clean and report.ok
-    # ... but the two window questions are reported open, with what to declare.
+    # Non-blocking; TNR006 (data evidence) warns on this design -- see test_audit_tnr006 ...
+    assert report.ok
+    assert [r.check_id for r in report.warnings] == ["TNR006"]
+    # ... and the two window questions are reported open, with what to declare.
     assert [r.check_id for r in report.not_evaluated] == ["TNR001", "TNR002"]
     assert all(r.status is Status.NOT_EVALUATED for r in report.not_evaluated)
     tnr001 = report.not_evaluated[0]
@@ -53,7 +54,7 @@ def test_markdown_and_verdict_surface_open_questions():
     assert "not evaluated: 2" in md
     assert "## [NOT EVALUATED] TNR001" in md
     assert "## [NOT EVALUATED] TNR002" in md
-    assert audit_verdict(report) == "clean (no findings); not evaluated: TNR001, TNR002"
+    assert audit_verdict(report) == "0 block(s), 1 warning(s); not evaluated: TNR001, TNR002"
     assert "not_evaluated=2" in repr(report)
 
 

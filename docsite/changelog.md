@@ -5,10 +5,32 @@ All notable changes to Tenure are recorded here. The format is based on
 [Semantic Versioning](https://semver.org/); the [API stability policy](stability.md) takes
 effect at v1.0.0.
 
-Audit check IDs (TNR001-TNR005, VAL001-VAL003) are a stable public contract across all releases.
+Audit check IDs (TNR001-TNR006, VAL001-VAL003) are a stable public contract across all releases.
 
 ## [Unreleased]
 
+**Audits may now return a new warning (TNR006)** on designs that used to audit clean -- see below.
+
+### Added
+
+- **TNR006 -- event-history gap** (T-15). A new design-time check that looks for the trace a
+  window cut sometimes leaves in the data: no churn recorded before some date while customers
+  were active and, at the churn rates seen afterwards, should have been churning. It estimates
+  the hazard by tenure from what was observed on or after the first recorded churn and reports
+  how many churns that predicts earlier; under complete records this count behaves like an
+  Exp(1) draw, so the check warns when the chance of seeing none is below 0.1%. Warns, never
+  blocks; names the date and the expected count (the $10 demo: 2024-01-01, about 532). An
+  attestation of complete history does not silence it -- the warning then says the data
+  contradicts the declaration. When every exit falls on one date (a calendar rebuilt from a
+  snapshot), it says the data cannot tell a recent-window label from dates never recorded.
+  Modeling delayed entry from the real cut clears it. The statistic is available as
+  `tenure.audit.checks.tnr006_event_history_gap.expected_churns_before_first`.
+
+### Changed
+
+- The [Telco gallery page](gallery/telco-churn.md) now shows both readings of its churn label:
+  the "last month" reading passes the audit but gives impossible retention, and the standard
+  reading proceeds with TNR006 on the record (its chart now carries the caveat stamp).
 ## [0.9.2] -- 2026-12-08
 
 Margin schedules, a resubscriber walkthrough, and an audit that says what it could not check.

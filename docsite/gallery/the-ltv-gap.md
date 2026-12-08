@@ -45,9 +45,11 @@ report = tenure.audit(naive)
 print(report.to_markdown())
 ```
 
-TNR001 finds 781 customers whose signup predates the observation window and **warns**, asking
-the one question that decides everything: *is your event history complete back to origin, or
-not?*
+Two findings. TNR001 finds 781 customers whose signup predates the observation window and
+**warns**, asking the one question that decides everything: *is your event history complete
+back to origin, or not?* And TNR006 notices something in the data itself: not one churn is
+recorded before 2024-01-01, although at the rate customers churn afterwards, about 532 should
+have been.
 
 ```text
 ## [WARN] TNR001 -- Left-truncation / delayed entry
@@ -57,7 +59,19 @@ churns are unobserved, retention/LTV is biased upward.
 
 Remediation: Confirm whether event history is complete back to origin (set
 includes_pre_entry_churners), or model delayed entry via event_observed_from / entry_col.
+
+## [WARN] TNR006 -- Event-history gap (window-cut evidence)
+
+No churn is recorded before 2024-01-01, yet 784 customers were active earlier. At the churn
+rates seen from that date on, about 532 churns would be expected before it (chance of none:
+1e-231). That is the footprint of churn records that begin around 2024-01-01: earlier
+churners are missing, and retention/LTV is biased upward.
 ```
+
+Here the cut happened to leave a footprint. It does not always -- a cut that predates the first
+signups, or a business whose churn is rare, leaves nothing to see -- which is why TNR001 asks
+regardless of what TNR006 finds. (The two counts differ slightly because TNR006 counts everyone
+active before the first churn, which was recorded a few hours into 2024-01-01.)
 
 ## 3. Answer honestly, and the design cannot run
 
@@ -157,11 +171,12 @@ true LTV:      $90.96
 **$10.35 per customer** of over-statement -- from one unmodeled warehouse migration, with the
 same estimator on the same rows. Multiply by a subscriber base and this is the difference
 between a good quarter and a written-down acquisition model. The estimator was never wrong;
-the *study design* was, and no estimator can see that. The audit can.
+the *study design* was, and no estimator can see that. The audit made the question
+unavoidable -- and here, it could also point at the date the records began.
 
 ## Where to go next
 
 - [Quickstart](../tutorials/quickstart.md) -- the same flow, condensed.
-- [The bias audit](../audit-catalog.md) -- everything TNR001-TNR005 catch.
+- [The bias audit](../audit-catalog.md) -- everything TNR001-TNR006 catch.
 - [A 3-year LTV from 2 years of data](three-year-ltv.md) -- the opposite problem: horizons your
   data cannot reach.

@@ -1,7 +1,7 @@
 # Audit
 
 The study-design audit and its report types. See the [bias audit catalog](../audit-catalog.md) for
-what each check (TNR001-TNR005) detects and how to clear it.
+what each check (TNR001-TNR006) detects and how to clear it.
 
 ## Running an audit
 

@@ -32,8 +32,9 @@ not an aspiration.
 The audit reads two things: your data, and what you declare on the `StudyDesign`. Some biases
 leave a footprint in the data and the audit can find them on its own. Others do not -- the
 classic example is churn that happened before your records began, which leaves no rows at all.
-For those, no check can see the problem. The audit's job there is to **make the question
-impossible to skip**, not to answer it.
+Sometimes the *absence* still shows (TNR006 looks for it), but often nothing does. So the audit
+never relies on detection for these: its job is to **make the question impossible to skip**,
+not to answer it.
 
 | Check | Read from the data | Must come from you |
 |---|---|---|
@@ -42,6 +43,7 @@ impossible to skip**, not to answer it.
 | **TNR003** | Statuses with no declared meaning; non-churn statuses mapped to `censored` | What each status means (`status_map`); whether censoring is really independent of churn |
 | **TNR004** | Covariate levels that only appear late in tenure | Whether a late attribute was fixed at signup (`attest_invariant_covariates`) |
 | **TNR005** | Last event time and at-risk counts behind each horizon | Nothing -- fully data-driven |
+| **TNR006** | A stretch with no recorded churn while churn was expected | Nothing to run it; when it fires, the explanation (when recording really began) |
 
 ### "Not evaluated" is not "pass"
 
@@ -59,8 +61,8 @@ and origins are true signups (`attest_origin_correct=True`).
 
 ## The checks
 
-TNR001-TNR004 are *design-time* checks run by `audit(study)` before any fit. TNR005 is an
-*output-time* guard applied during `summarize` / `rmst` / `survival_weighted_ltv` -- it catches
+TNR001-TNR004 and TNR006 are *design-time* checks run by `audit(study)` before any fit.
+TNR005 is an *output-time* guard applied during `summarize` / `rmst` / `survival_weighted_ltv` -- it catches
 horizons that outrun the data's support at the moment you compute a number.
 
 | Check | Bias | Default |
@@ -70,6 +72,7 @@ horizons that outrun the data's support at the moment you compute a number.
 | **TNR003** | Event / censoring mislabeling (+ informative censoring) | block / warn |
 | **TNR004** | Immortal-time / future-looking covariate | warn |
 | **TNR005** | Weak / over-extrapolated horizon | output-time; warn |
+| **TNR006** | Event-history gap (window-cut evidence) | warn |
 
 ### TNR001 -- Left-truncation / delayed entry
 
@@ -82,8 +85,9 @@ study types:
   migration). Older customers were observed late and **must** enter the risk set with delayed entry
   at tenure `event_observed_from - origin`, or retention and LTV are biased upward.
 
-**What it can and cannot see.** The two look the same in the data: a window cut removes the
-early churners without a trace. So the check does not infer the study type from the dates -- a
+**What it can and cannot see.** The two can look the same in the data: a window cut removes the
+early churners, often without a trace (when it does leave one, [TNR006](#tnr006-event-history-gap)
+reports it). So this check does not infer the study type from the dates -- a
 customer who signed up before `analysis_start` is not evidence of a problem, only of a question.
 It uses `analysis_start` to count the customers the question applies to, and your declaration to
 answer it:
@@ -155,6 +159,28 @@ support -- past the last event time, or where the at-risk count is too thin. Thi
 **How it behaves.** Rather than silently reading a flat Kaplan-Meier tail, RMST and LTV are
 **truncated-and-relabeled** to a per-group effective horizon, and the result is flagged
 (`truncated=True`, `supported=False`). You always know which numbers are extrapolated.
+
+### TNR006 -- Event-history gap
+
+**What it catches.** The trace a window cut sometimes leaves: no churn recorded before some date,
+although plenty of customers were active and, at the churn rates seen afterwards, should have
+been churning. Tenure takes the first recorded churn date, estimates the churn hazard by tenure
+from what was observed from that date on, and computes how many churns that hazard predicts in
+the customer-time observed *before* it. Zero were recorded. If records are complete, the first
+churn is just the first event and the expected count is small (it behaves like an Exp(1) draw);
+the check warns when the chance of seeing none falls below 0.1%. The finding names the date and
+the expected count -- in the [$10 demo](gallery/the-ltv-gap.md), 2024-01-01 and about 532.
+
+**Evidence, not proof.** It never blocks. It cannot see a cut that starts before the first
+signups or a gap in the middle of the history, and a quiet TNR006 does not answer TNR001's
+question. When every exit in the table falls on one date -- a calendar rebuilt from a snapshot
+(tenure plus a churn flag) -- it says so: the data cannot tell a recent-window churn label from
+dates that were simply never recorded.
+
+**How to clear it.** Find out when churn recording really began and model delayed entry from
+then (`event_observed_from=`); the corrected design passes. An attestation of complete history
+(`includes_pre_entry_churners=True`) does **not** silence it -- the warning then says the data
+contradicts the declaration, and it stays on the record (and on charts) if you proceed.
 
 ## Related guards
 

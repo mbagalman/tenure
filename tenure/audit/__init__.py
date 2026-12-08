@@ -24,8 +24,9 @@ __all__ = ["audit", "AuditReport", "CheckResult", "Status"]
 def audit(design: StudyDesign, *, strictness: str = "block") -> AuditReport:
     """Audit a :class:`~tenure.study_design.StudyDesign` and return an :class:`AuditReport`.
 
-    The hero entry point: run every registered check (TNR001-TNR004) against a design *before* any
-    number is computed, classifying it block / warn / pass. Call this on your design before fitting.
+    The hero entry point: run every registered design-time check (TNR001-TNR004, TNR006) against a
+    design *before* any number is computed, classifying it block / warn / pass. Call this on your
+    design before fitting.
 
     Under the default ``strictness="block"`` a blocking finding raises
     :class:`~tenure.exceptions.AuditBlockedError` immediately -- the dangerous design is the one

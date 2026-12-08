@@ -35,7 +35,9 @@ To see the explanation the audit produces:
 print(result["audit"].to_markdown())
 ```
 
-This prints the TNR001 finding -- the left-truncation warning that explains the gap.
+This prints the TNR001 finding -- the left-truncation warning that explains the gap -- and a
+TNR006 finding: no churn is recorded before 2024-01-01, although about 532 were expected. The
+data itself shows where the records begin.
 
 ## 2. Build it yourself
 
@@ -72,7 +74,8 @@ print(report.to_markdown())
 ```
 
 Because we modeled delayed entry, the audit passes. Had we omitted `event_observed_from`, TNR001
-would have warned and asked whether event history is complete back to origin; declaring
+would have warned and asked whether event history is complete back to origin (and TNR006 would
+have flagged the churn-free stretch before 2024-01-01); declaring
 `includes_pre_entry_churners=False` (the truth, in a window-cut study) makes this call raise
 `AuditBlockedError` with a plain-language explanation and the fix. That is the whole point: the
 dangerous design is the one that cannot run. The
@@ -107,4 +110,4 @@ incorrect one hard to make by accident.
 
 - [Retention and LTV](retention-and-ltv.md) -- the business outputs in depth.
 - [Risk modeling with Cox](risk-modeling.md) -- move from cohort retention to per-customer risk.
-- [The bias audit](../audit-catalog.md) -- the full TNR001-TNR005 catalog.
+- [The bias audit](../audit-catalog.md) -- the full TNR001-TNR006 catalog.

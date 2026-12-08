@@ -58,7 +58,7 @@ print(f"true LTV:       ${result['true_ltv']:.2f}")        # $90.96
 
 -   __The bias audit__
 
-    The TNR001-TNR005 check catalog -- what each catches and how to clear it.
+    The TNR001-TNR006 check catalog -- what each catches and how to clear it.
 
     [:octicons-arrow-right-24: Audit catalog](audit-catalog.md)
 

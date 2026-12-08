@@ -7,6 +7,7 @@ from tenure.audit.checks import (  # noqa: F401
     tnr002_time_origin,
     tnr003_exit_mapping,
     tnr004_immortal_time,
+    tnr006_event_history_gap,
 )
 
 __all__: list[str] = []

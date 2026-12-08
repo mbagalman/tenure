@@ -27,9 +27,10 @@ upward**: the survivors are over-represented.
 
 The fix is delayed entry (left-truncation handling): each such customer enters the risk set at the
 tenure they were first observed, not at tenure zero. Notice what makes this bias dangerous: the
-missing churns leave no rows, so nothing in the table gives it away. No library can detect it
-from the data alone, and Tenure does not pretend to. Its audit ([TNR001](audit-catalog.md))
-*forces the question*: tell it when your records begin and it counts the customers who signed up
+missing churns leave no rows. Sometimes their absence still shows -- no churn at all before some
+date, while thousands of customers were active -- and Tenure reports that evidence
+([TNR006](audit-catalog.md#tnr006-event-history-gap)). But a cut can leave no trace, so detection
+is a bonus, not the safeguard. The safeguard ([TNR001](audit-catalog.md)) *forces the question*: tell it when your records begin and it counts the customers who signed up
 earlier and asks whether their early churns were recorded. Say no and the biased design will not
 run until delayed entry is modeled. Say nothing and the report lists the check as *not
 evaluated* rather than passing it. The answer has to come from you -- typically from whoever
@@ -77,7 +78,7 @@ all-pass, zero warnings.
 
 Be clear about what kind of tool it is. Some checks read signatures straight from the data
 (origins piled up on the window start, a covariate that only appears late in tenure, statuses
-with no declared meaning). Others hinge on facts no table contains, such as when event recording
+with no declared meaning, a stretch of history with no recorded churn). Others hinge on facts no table contains, such as when event recording
 began. For those, the audit's job is to make the question impossible to skip, not to answer it.
 The [catalog](audit-catalog.md#what-the-audit-sees-and-what-you-must-tell-it) spells out which
 is which.

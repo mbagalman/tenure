@@ -65,28 +65,68 @@ print([f"{r.check_id}:{r.status.name}" for r in first.results])
 ```
 
 ```text
-['TNR001:WARN', 'TNR002:PASS', 'TNR003:PASS', 'TNR004:PASS']
+['TNR001:WARN', 'TNR002:PASS', 'TNR003:PASS', 'TNR004:PASS', 'TNR006:WARN']
 ```
 
-TNR001 warns: thousands of signups predate the observation window, and if their early churns
-are missing, every retention number is survivorship-inflated. Every Kaggle notebook answers
-this question implicitly, by ignoring it. The standard reading of this dataset is that churned
-customers' tenures are recorded (a complete historical cohort) -- so say so, explicitly:
+Two warnings. TNR001 warns: thousands of signups predate the observation window, and if their
+early churns are missing, every retention number is survivorship-inflated. TNR006 looks at the
+calendar and finds every churn sitting on one date:
+
+```text
+No churn is recorded before 2020-01-31, yet 7032 customers were active earlier. [...] Every
+exit in this table falls on 2020-01-31, so the dates look reconstructed from a single
+snapshot. Either the churn label covers only a recent window (earlier churners are missing,
+and retention/LTV is biased upward), or real churn dates were never recorded; the data cannot
+say which.
+```
+
+Partly that is our doing -- the recipe stamped every exit on the snapshot because the table has
+no dates. But it puts the real question on the table: what does `Churn = Yes` cover? Every
+Kaggle notebook answers it implicitly, by ignoring it. There are two readings.
+
+**Reading 1: "churned within the last month."** IBM's documentation for its sample describes
+the label this way in places (elsewhere, as "this quarter"). Then each customer was watched only
+for the final month, and the right design is delayed entry from one month before the snapshot:
 
 ```python
-design = build(includes_pre_entry_churners=True)   # the standard -- and generous -- reading
-report = tenure.audit(design)
-print("audit clean:", report.clean)
+last_month = build(event_observed_from=SNAPSHOT - pd.to_timedelta(MONTH, unit="D"))
+print("audit clean:", tenure.audit(last_month).clean)
+km_lm = tenure.KaplanMeier().fit(last_month, by="Contract")
+print(tenure.retention_at(km_lm, [12]).round(3)[["group", "retention"]].to_string(index=False))
 ```
 
 ```text
 audit clean: True
+         group  retention
+Month-to-month      0.001
+      One year      0.247
+      Two year      1.000
 ```
 
-The analysis is now on the record: *if* that attestation is wrong, the numbers below are upper
-bounds. That single visible sentence is the difference between this walkthrough and the
-thousand notebooks before it.
+The audit is satisfied, and the answer is absurd: one month-to-month customer in a thousand
+lasting a year. 27% of the customers in this table churned; read as a *one-month* rate, that is
+churn no subscription business survives. The data rules this reading out. (A likely
+explanation: the table was assembled for churn classification, with churners
+over-represented, so its churn share is not a rate at all.)
 
+**Reading 2: the churners' full lifetimes are recorded; only their dates are not.** This is
+the standard reading. Say so, explicitly:
+
+```python
+design = build(includes_pre_entry_churners=True)   # the standard -- and generous -- reading
+report = tenure.audit(design)
+print([f"{r.check_id}:{r.status.name}" for r in report.warnings])
+```
+
+```text
+['TNR006:WARN']
+```
+
+TNR001 is answered. TNR006 is not: nothing in the data can confirm the reading, and the warning
+now adds that it contradicts the declaration. We proceed with it *on the record* -- it travels
+in every output's audit verdict and stamps the chart below. *If* the reading is wrong, the
+numbers that follow are upper bounds. That visible caveat is the difference between this
+walkthrough and the thousand notebooks before it.
 ## 3. The classic result, survival-correctly
 
 ```python
@@ -121,8 +161,8 @@ ax = tenure.plot_survival(km, audit_report=report)
 
 ![Telco retention by contract type](img/telco-churn-fig1.png)
 
-(The audit report rides along with the plot: had we bypassed a warning instead of resolving
-it, the chart would carry a caveat stamp into whatever deck it lands in.)
+(The audit report rides along with the plot, so the unresolved TNR006 warning is stamped in the
+corner -- the caveat travels into whatever deck the chart lands in.)
 
 ## 4. Individual risk
 
@@ -143,11 +183,12 @@ across the dataset's $100 spread of monthly charges.
 
 Worth stating, because Tenure's whole point is that assumptions decide the answer:
 
-- **The label's window is ambiguous.** If `Churn = Yes` really means "churned in the *last
-  month*" (a snapshot reading), then old churners are missing, `includes_pre_entry_churners=True`
-  is false, and the correct design is delayed entry with each customer observed for only their
-  final month. The dataset's documentation does not say. Two defensible readings, two different
-  studies -- Tenure will run either, but never without you choosing one.
+- **When churn happened.** The table has no dates, so neither reading of the label can be
+  confirmed from it; section 2 shows one of them produces impossible numbers, which is as far as
+  the data goes. Tenure will run either reading, but never without you choosing one -- and the
+  warning stays on the record.
+- **Whether the sample is representative.** If churners were over-sampled for classification,
+  every retention number here is biased *down*, whatever the reading.
 - **Contract type is the *current* contract.** A customer who upgraded month-to-month ->
   two-year is credited to the two-year curve for their whole life -- an immortal-time flavored
   caveat. With contract *history* this becomes a [time-varying design](../tutorials/time-varying.md);

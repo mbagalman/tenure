@@ -61,11 +61,12 @@ history actually reaches. The audit forces that question; it cannot answer it fo
 checks read the data and which need your declaration, and a check that is missing its
 declaration is reported *not evaluated* instead of being skipped silently.
 
-### Spotting a window cut from the data -- planned for 1.0
+### Spotting a window cut from the data -- done, unreleased
 
 Some window cuts do leave a trace: a long stretch of signups with no recorded churn at all,
-then churn appearing abruptly on one date. A data-driven check could flag that pattern as
-evidence (not proof) and point at the date.
+then churn appearing abruptly on one date. The new check
+[TNR006](audit-catalog.md#tnr006-event-history-gap) flags that pattern as evidence (not proof),
+names the date, and says how many churns were expected before it. Ships in the next release.
 
 ### How Tenure relates to other tools
 

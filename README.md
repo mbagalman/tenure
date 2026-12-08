@@ -41,18 +41,20 @@ adds the layer it is missing: a **study-design audit** that makes the correct de
 and the biased one hard to produce by accident, plus business outputs (retention %, RMST, LTV $)
 that carry their audit caveats. Run it *before* you trust a curve.
 
-## What the audit checks (TNR001-TNR004) + output guards (TNR005)
+## What the audit checks (TNR001-TNR004, TNR006) + output guards (TNR005)
 
-TNR001-TNR004 are *design-time* checks run by `audit(study)` before any fit. TNR005 is an
+TNR001-TNR004 and TNR006 are *design-time* checks run by `audit(study)` before any fit. TNR005 is an
 *output-time* guard applied during `summarize` / `rmst` / `survival_weighted_ltv` -- it catches
 horizons that outrun the data's support at the moment you compute a number, not at design time.
 
 **What the audit can and cannot see.** The checks read your data *and what you declare about
 it*. Some facts are not in the data at all -- above all, whether your churn records reach back
-to every customer's signup. Churns that were never recorded leave no rows, so no check can find
-them. Tenure does not guess: it makes you answer, and a check that needs an answer you have not
-given is reported as **not evaluated** (`report.not_evaluated`, with the declaration it needs)
-rather than quietly passed.
+to every customer's signup. Churns that were never recorded leave no rows. Sometimes their
+absence still shows -- no churn at all before some date, while thousands of customers were
+active -- and TNR006 looks for exactly that. But a cut can leave no trace, so Tenure does not
+rely on detection: it makes you answer, and a check that needs an answer you have not given is
+reported as **not evaluated** (`report.not_evaluated`, with the declaration it needs) rather
+than quietly passed.
 
 | Check | Bias | When / Default |
 |---|---|---|
@@ -60,6 +62,7 @@ rather than quietly passed.
 | **TNR002** | Time-origin confusion -- using the observation-window start as t=0 instead of true signup (detected as origins piled up on `analysis_start`). | block; not evaluated without `analysis_start` |
 | **TNR003** | Event/censoring mislabeling -- unmapped exit statuses (status schema), and a warning when a non-churn exit is mapped to `censored` (informative censoring). | block / warn |
 | **TNR004** | Immortal-time -- a covariate level that only appears for higher-tenure customers (a data-driven quantile shift test). On an interval/time-varying design the bias is structurally prevented, so this passes. | warn |
+| **TNR006** | Event-history gap -- evidence of a window cut in the data itself: no churn recorded before some date, although the churn rate seen afterwards predicts many. Reports the date and the expected count. Evidence, not proof. | warn |
 | **TNR005** | Weak / over-extrapolated horizon -- RMST/LTV past the supported horizon are truncated-and-relabeled rather than read off the flat KM tail. | output-time; warn |
 
 Each check is bypassable with `strictness="warn"` and clearable with an explicit attestation
