@@ -9,6 +9,11 @@ Audit check IDs (TNR001-TNR005, VAL001-VAL003) are a stable public contract acro
 
 ## [Unreleased]
 
+## [0.9.1] -- 2026-12-07
+
+A correctness patch for stratified Cox models, plus the first of the pre-1.0 roadmap features.
+**If you use `CoxPH(strata=...)`, see the re-run advisory under Fixed.**
+
 ### Added
 
 - **`residual_ltv`** -- what each *current* customer is worth from here on. Values every customer
@@ -310,8 +315,9 @@ with the study-design audit as the hero feature.
 - Packaging: MIT license, pyproject/hatchling, ruff, pytest, GitHub Actions (Linux + Windows),
   Python 3.10+.
 
-[Unreleased]: https://github.com/mbagalman/tenure/compare/v1.0.0...HEAD
-[1.0.0]: https://github.com/mbagalman/tenure/releases/tag/v1.0.0
+[Unreleased]: https://github.com/mbagalman/tenure/compare/v0.9.1...HEAD
+[0.9.1]: https://github.com/mbagalman/tenure/releases/tag/v0.9.1
+[0.9.0]: https://github.com/mbagalman/tenure/releases/tag/v0.9.0
 [0.5.1]: https://github.com/mbagalman/tenure/releases/tag/v0.5.1
 [0.5.0]: https://github.com/mbagalman/tenure/releases/tag/v0.5.0
 [0.4.0]: https://github.com/mbagalman/tenure/releases/tag/v0.4.0

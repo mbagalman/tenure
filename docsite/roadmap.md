@@ -18,7 +18,7 @@ decides the 1.0 surface.
 | v0.3 | Time-varying data | Interval (start-stop) designs, time-varying Cox, immortal-time prevention, landmarking |
 | v0.4 | Validation | Out-of-time holdout, C-index, IPCW Brier / IBS, calibration |
 | v0.5 | Adoption | Left-truncation-aware log-rank, parametric survival, stratified Cox, hybrid curves, panel-aware cross-validation |
-| v0.9 | 1.0 candidate | API freeze review and stability policy, vectorized log-rank, example gallery, PyPI release |
+| v0.9 | 1.0 candidate | API freeze review and stability policy, vectorized log-rank, example gallery, PyPI release; 0.9.1 adds per-customer residual LTV and fixes stratified Cox predictions |
 
 The [changelog](changelog.md) has the detail for each release.
 
@@ -26,13 +26,13 @@ The [changelog](changelog.md) has the detail for each release.
 
 These are ordered by how much they matter to someone running a customer-value project.
 
-### Value of the customers you already have -- done, unreleased
+### Value of the customers you already have -- shipped in 0.9.1
 
 Cohort LTV is measured from signup. The question most projects end on is different: what is each
 *current* subscriber worth from here, given how long they have already stayed and what we know
 about them? [`residual_ltv`](reference/outputs.md) now answers it, per customer, conditional on
 current tenure (and covariates, with a Cox model), with the same horizon-support honesty as cohort
-LTV. It ships in the next release; see the [changelog](changelog.md).
+LTV. See the [changelog](changelog.md).
 
 ### Margins that change over time
 
