@@ -26,8 +26,14 @@ could not, because if they had, they would not be in your data. This **inflates 
 upward**: the survivors are over-represented.
 
 The fix is delayed entry (left-truncation handling): each such customer enters the risk set at the
-tenure they were first observed, not at tenure zero. Tenure's audit ([TNR001](audit-catalog.md))
-detects the window-cut pattern and requires you to model it.
+tenure they were first observed, not at tenure zero. Notice what makes this bias dangerous: the
+missing churns leave no rows, so nothing in the table gives it away. No library can detect it
+from the data alone, and Tenure does not pretend to. Its audit ([TNR001](audit-catalog.md))
+*forces the question*: tell it when your records begin and it counts the customers who signed up
+earlier and asks whether their early churns were recorded. Say no and the biased design will not
+run until delayed entry is modeled. Say nothing and the report lists the check as *not
+evaluated* rather than passing it. The answer has to come from you -- typically from whoever
+knows when the billing system or warehouse started keeping history.
 
 ### Time-origin confusion
 
@@ -68,6 +74,13 @@ The audit is the hero feature. It runs *before* any number is returned, speaks p
 blocks the dangerous designs by default, and -- importantly -- stays quiet on a correctly designed
 cohort. That last property ("no crying wolf") is a tested guarantee: a clean cohort returns
 all-pass, zero warnings.
+
+Be clear about what kind of tool it is. Some checks read signatures straight from the data
+(origins piled up on the window start, a covariate that only appears late in tenure, statuses
+with no declared meaning). Others hinge on facts no table contains, such as when event recording
+began. For those, the audit's job is to make the question impossible to skip, not to answer it.
+The [catalog](audit-catalog.md#what-the-audit-sees-and-what-you-must-tell-it) spells out which
+is which.
 
 ## What Tenure is not (yet)
 

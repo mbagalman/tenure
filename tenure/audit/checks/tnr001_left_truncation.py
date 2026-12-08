@@ -1,9 +1,17 @@
 """TNR001 -- Left-truncation / delayed entry.
 
-Keyed on observation completeness back to origin, NOT a naive date comparison. The subtle
-distinction (Full Historical Cohort vs Window-Cut study): an old cohort with event history
-complete to origin is unbiased; one whose events are only observed from a later date must be
-modeled with delayed entry, or retention and LTV are biased upward.
+The question that decides it is whether event history is complete back to each customer's
+origin (Full Historical Cohort, unbiased) or only from a later date (Window-Cut study, which
+must be modeled with delayed entry or retention and LTV are biased upward). A single table
+cannot answer that: churns that were never recorded leave no rows. So the check does not
+guess from the dates. It uses ``analysis_start`` (when the data's window begins) to count the
+customers the question applies to, and the user's declaration to answer it:
+
+- delayed entry modeled -> PASS;
+- ``includes_pre_entry_churners=True`` -> PASS (attested complete history);
+- ``includes_pre_entry_churners=False`` without delayed entry -> BLOCK;
+- customers before ``analysis_start``, completeness unstated -> WARN (asks);
+- no ``analysis_start`` and nothing declared -> NOT_EVALUATED (the question is still open).
 """
 
 from __future__ import annotations
@@ -30,8 +38,7 @@ class LeftTruncationCheck(AuditCheck):
 
         analysis_start = design.analysis_start
         if analysis_start is None:
-            # No observation-window signal and no modeling: nothing to detect from dates.
-            return None
+            return self._without_window(design.includes_pre_entry_churners)
 
         n_pre = int((design.origin < analysis_start).sum())
         if n_pre == 0:
@@ -74,6 +81,48 @@ class LeftTruncationCheck(AuditCheck):
             )
 
         # incl is None -> completeness unknown; warn and ask for attestation.
+        return self._ask(n_pre, start, details)
+
+    def _without_window(self, incl) -> CheckResult:
+        """No ``analysis_start``: the data cannot say who predates the window; use attestation."""
+        if incl is True:
+            return CheckResult(
+                self.id,
+                Status.PASS,
+                self.title,
+                "Event history is attested complete back to origin (Full Historical Cohort).",
+            )
+        if incl is False:
+            return CheckResult(
+                self.id,
+                Status.BLOCK,
+                self.title,
+                "Pre-entry churners are declared missing, but delayed entry is not modeled. "
+                "Customers who signed up before event recording began are counted from tenure 0, "
+                "where their early churns could never have been seen -- retention/LTV will be "
+                "biased upward.",
+                remediation=(
+                    "Set event_observed_from (the date event recording became reliable) or "
+                    "entry_col so those customers enter the risk set at their true tenure."
+                ),
+            )
+        return CheckResult(
+            self.id,
+            Status.NOT_EVALUATED,
+            self.title,
+            "Not evaluated: nothing in the design says when churn records begin, and the data "
+            "cannot reveal it -- churns that were never recorded leave no rows. If your records "
+            "start after some customers signed up, retention/LTV is biased upward and this audit "
+            "cannot see it.",
+            remediation=(
+                "Pass analysis_start (the date your churn records begin) so the audit can count "
+                "the customers affected, or declare includes_pre_entry_churners=True if event "
+                "history is complete back to every signup, or model delayed entry with "
+                "event_observed_from / entry_col."
+            ),
+        )
+
+    def _ask(self, n_pre: int, start, details: dict) -> CheckResult:
         return CheckResult(
             self.id,
             Status.WARN,

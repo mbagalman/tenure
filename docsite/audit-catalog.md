@@ -3,7 +3,8 @@
 The audit is Tenure's hero feature. You build a [`StudyDesign`](reference/study-design.md), then
 call [`audit`](reference/audit.md) on it *before* fitting anything. The audit runs a registry of
 checks with **stable, versioned public IDs** and returns a human-readable
-[`AuditReport`](reference/audit.md) classifying the design as block / warn / pass.
+[`AuditReport`](reference/audit.md) classifying the design as block / warn / pass -- and listing,
+as *not evaluated*, any check that needs a fact you have not declared.
 
 ```python
 report = tenure.audit(study)          # raises AuditBlockedError on a blocking design (default)
@@ -26,6 +27,36 @@ deliberate escape hatches, both explicit:
 A correctly designed cohort returns **all-pass with zero warnings**. That is a tested guarantee,
 not an aspiration.
 
+## What the audit sees and what you must tell it
+
+The audit reads two things: your data, and what you declare on the `StudyDesign`. Some biases
+leave a footprint in the data and the audit can find them on its own. Others do not -- the
+classic example is churn that happened before your records began, which leaves no rows at all.
+For those, no check can see the problem. The audit's job there is to **make the question
+impossible to skip**, not to answer it.
+
+| Check | Read from the data | Must come from you |
+|---|---|---|
+| **TNR001** | How many customers signed up before `analysis_start` | `analysis_start` itself, and whether churns before it were recorded (`includes_pre_entry_churners`, or delayed entry via `event_observed_from` / `entry_col`) |
+| **TNR002** | Whether origins pile up exactly on `analysis_start` | `analysis_start`; whether a same-date cohort is genuine (`attest_origin_correct`) |
+| **TNR003** | Statuses with no declared meaning; non-churn statuses mapped to `censored` | What each status means (`status_map`); whether censoring is really independent of churn |
+| **TNR004** | Covariate levels that only appear late in tenure | Whether a late attribute was fixed at signup (`attest_invariant_covariates`) |
+| **TNR005** | Last event time and at-risk counts behind each horizon | Nothing -- fully data-driven |
+
+### "Not evaluated" is not "pass"
+
+When a check applies to your design but cannot run because a declaration is missing, it is
+reported as **not evaluated** -- in `report.not_evaluated`, in `to_markdown()`, and in the
+`audit_verdict` that travels with every output (for example
+`clean (no findings); not evaluated: TNR001, TNR002`). Each entry says which declaration would
+let it run. It does not block, because the design may well be fine; but it is an open question,
+and `report.clean` does not answer it.
+
+The common case is a date-based design built without `analysis_start`. Tenure then cannot tell a
+Full Historical Cohort from a Window-Cut study, so TNR001 and TNR002 stay open until you say when
+your records begin -- or attest directly that history is complete (`includes_pre_entry_churners=True`)
+and origins are true signups (`attest_origin_correct=True`).
+
 ## The checks
 
 TNR001-TNR004 are *design-time* checks run by `audit(study)` before any fit. TNR005 is an
@@ -34,7 +65,7 @@ horizons that outrun the data's support at the moment you compute a number.
 
 | Check | Bias | Default |
 |---|---|---|
-| **TNR001** | Left-truncation / delayed entry | block |
+| **TNR001** | Left-truncation / delayed entry | warn (asks); block once declared incomplete |
 | **TNR002** | Time-origin / observation-window confusion | block |
 | **TNR003** | Event / censoring mislabeling (+ informative censoring) | block / warn |
 | **TNR004** | Immortal-time / future-looking covariate | warn |
@@ -42,8 +73,8 @@ horizons that outrun the data's support at the moment you compute a number.
 
 ### TNR001 -- Left-truncation / delayed entry
 
-**What it catches.** Event history that does not reach back to a customer's origin. Tenure
-distinguishes two study types:
+**The question.** Does your event history reach back to every customer's origin? There are two
+study types:
 
 - *Full Historical Cohort* -- event history is complete back to every customer's signup. Fine; no
   delayed entry needed.
@@ -51,20 +82,38 @@ distinguishes two study types:
   migration). Older customers were observed late and **must** enter the risk set with delayed entry
   at tenure `event_observed_from - origin`, or retention and LTV are biased upward.
 
-The check keys on observation completeness, **not** a naive `origin < analysis_start` date
-comparison.
+**What it can and cannot see.** The two look the same in the data: a window cut removes the
+early churners without a trace. So the check does not infer the study type from the dates -- a
+customer who signed up before `analysis_start` is not evidence of a problem, only of a question.
+It uses `analysis_start` to count the customers the question applies to, and your declaration to
+answer it:
 
-**How to clear it.** Pass `event_observed_from=` so delayed entry is modeled. The coarse fallback
-attestation is `includes_pre_entry_churners=`. See the
-[quickstart](tutorials/quickstart.md) for the worked example.
+| What you declared | Result |
+|---|---|
+| Delayed entry (`event_observed_from` or `entry_col`) | pass |
+| `includes_pre_entry_churners=True` (history is complete) | pass |
+| `includes_pre_entry_churners=False`, delayed entry not modeled | **block** |
+| `analysis_start` with customers before it, completeness unstated | warn -- asks the question |
+| No `analysis_start`, nothing declared | **not evaluated** |
+
+**How to clear it.** Find out when your churn records begin -- usually from whoever owns the
+billing system or warehouse -- and pass it as `analysis_start`. If older customers' early churns
+are missing, pass the same date as `event_observed_from=` so delayed entry is modeled; if they
+are present, declare `includes_pre_entry_churners=True`. See the
+[gallery walkthrough](gallery/the-ltv-gap.md) for the full escalation.
 
 ### TNR002 -- Time-origin confusion
 
 **What it catches.** Using the observation-window start as `t = 0` instead of the customer's true
-signup. Detecting this requires a real origin column; absent one, it falls back to an attestation.
+signup. The footprint is in the data: at least half of all origins sitting exactly on
+`analysis_start`. Without `analysis_start` there is nothing to compare against, and the check is
+reported **not evaluated**. Origins that were set to some *other* wrong date -- a first recorded
+login, say -- leave no such footprint; that one is on you.
 
-**How to clear it.** Provide a genuine `origin_col`. If your origin truly is correct in a setup the
-check cannot see, attest with `attest_origin_correct=True`.
+**How to clear it.** Set `origin_col` to each customer's true signup (or first paid date). If a
+same-date cohort is genuine -- a launch-day cohort, say -- attest with
+`attest_origin_correct=True`; the same attestation closes the question when you have no
+`analysis_start` to give.
 
 ### TNR003 -- Event / censoring mislabeling
 

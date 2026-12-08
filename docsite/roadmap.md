@@ -54,11 +54,20 @@ The gallery leans on synthetic data with known truth, which is the only way to *
 correction is right. It needs a companion: a public dataset where the audit catches a real
 design problem, start to finish.
 
-### Saying plainly what the audit can and cannot see
+### Saying plainly what the audit can and cannot see -- done, unreleased
 
 Several checks depend on facts only you know -- most importantly, how far back your event
-history actually reaches. The audit forces that question and will not let it be skipped
-silently; it cannot answer it for you. The docs should say this more directly than they do.
+history actually reaches. The audit forces that question; it cannot answer it for you. The
+[audit catalog](audit-catalog.md#what-the-audit-sees-and-what-you-must-tell-it) now says which
+checks read the data and which need your declaration, and a check that is missing its
+declaration is reported *not evaluated* instead of being skipped silently. Ships in the next
+release.
+
+### Spotting a window cut from the data -- under consideration
+
+Some window cuts do leave a trace: a long stretch of signups with no recorded churn at all,
+then churn appearing abruptly on one date. A data-driven check could flag that pattern as
+evidence (not proof) and point at the date. Being weighed for 1.0.
 
 ### How Tenure relates to other tools
 

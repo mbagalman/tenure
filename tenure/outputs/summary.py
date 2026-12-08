@@ -13,18 +13,15 @@ import numpy as np
 import pandas as pd
 
 from tenure.audit.checks.tnr005_horizon_support import evaluate_horizon_support
-from tenure.outputs._common import DEFAULT_HORIZONS, DEFAULT_MIN_AT_RISK, as_survival
+from tenure.outputs._common import (
+    DEFAULT_HORIZONS,
+    DEFAULT_MIN_AT_RISK,
+    as_survival,
+    audit_verdict,
+)
 from tenure.outputs._margin import describe as describe_margin
 from tenure.outputs.ltv import survival_weighted_ltv
 from tenure.outputs.retention import retention_at, rmst
-
-
-def _verdict(audit_report) -> str:
-    if audit_report is None:
-        return "not attached"
-    if audit_report.clean:
-        return "clean (no findings)"
-    return f"{len(audit_report.blocks)} block(s), {len(audit_report.warnings)} warning(s)"
 
 
 def _df_to_markdown(df: pd.DataFrame) -> str:
@@ -148,6 +145,6 @@ def summarize(
         "min_at_risk": int(min_at_risk),
         "truncated_groups": truncated,
         "horizon_support_warnings": [f.message for f in support],
-        "audit_verdict": _verdict(audit_report),
+        "audit_verdict": audit_verdict(audit_report),
     }
     return SummaryReport(table=table, metadata=metadata)

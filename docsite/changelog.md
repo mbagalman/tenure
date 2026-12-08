@@ -25,9 +25,28 @@ Audit check IDs (TNR001-TNR005, VAL001-VAL003) are a stable public contract acro
   censored survival question (the naive comeback rate undercounts), and customer value with
   win-backs included -- first subscription only misses a quarter of it, a pooled curve over a
   third.
+- **"Not evaluated" audit results** (T-05). A check that applies to the design but needs a
+  declaration you have not made is now reported instead of silently skipped: new status
+  `Status.NOT_EVALUATED`, collected in `AuditReport.not_evaluated` (separate from `results`, so
+  `clean`, `ok`, `passes`, `warnings` and `blocks` are unchanged), shown in `to_markdown()`, and
+  appended to the `audit_verdict` metadata of every output, e.g.
+  `clean (no findings); not evaluated: TNR001, TNR002`. Not evaluated never blocks.
 
 ### Changed
 
+- **The audit no longer goes quiet when `analysis_start` is missing** (T-05). A date-based design
+  without it used to audit as clean with TNR001 and TNR002 simply absent -- including the
+  left-truncated demo that overstates LTV by $10 a customer. Both are now reported not evaluated,
+  with what to declare. TNR001 also now **blocks** when you declare
+  `includes_pre_entry_churners=False` without modeling delayed entry and give no
+  `analysis_start` (it previously returned nothing), and passes on
+  `includes_pre_entry_churners=True`; TNR002 passes on `attest_origin_correct=True`. Interval
+  designs report TNR002 not evaluated (they carry no window date).
+- **Docs say plainly what the audit can and cannot see** (T-05). Whether event history reaches
+  back to signup is not in the data -- unrecorded churns leave no rows -- so TNR001 forces the
+  question rather than detecting the answer. The [audit catalog](audit-catalog.md) gains a "what
+  the audit sees and what you must tell it" table; Why Tenure and the README no longer say the
+  audit detects window cuts.
 - `dedup_policy="keep-first"` / `"keep-most-recent"` now choose each id's earliest / latest row
   **by origin date**, as their names say. They previously kept the first / last row in input
   order, so unsorted data could keep an arbitrary subscription. Results change only for input

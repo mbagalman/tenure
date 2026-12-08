@@ -36,6 +36,12 @@ def audit(design: StudyDesign, *, strictness: str = "block") -> AuditReport:
     A correctly designed cohort returns all-pass with zero warnings ("no crying wolf") -- a tested
     guarantee, not an aspiration.
 
+    What the audit can and cannot see: the checks read the data plus what you *declare* on the
+    design. Some biases leave no trace in a single table -- above all, whether your churn records
+    reach back to each customer's signup. Tenure cannot work that out for you; it makes you
+    answer. A check that needs a declaration you did not make is reported in
+    :attr:`AuditReport.not_evaluated` (with the declaration it needs), never silently passed.
+
     Args:
         design: The :class:`~tenure.study_design.StudyDesign` to check.
         strictness: ``"block"`` (default) raises ``AuditBlockedError`` on any blocking finding;
@@ -43,7 +49,9 @@ def audit(design: StudyDesign, *, strictness: str = "block") -> AuditReport:
             carry a caveat stamp, FR-RC-7). Any other value raises ``ValueError``.
 
     Returns:
-        An :class:`AuditReport` carrying every non-``None`` :class:`CheckResult`.
+        An :class:`AuditReport`: checks that ran in ``results``, checks that could not run for
+        want of a declaration in ``not_evaluated``. Checks that do not apply to the design (e.g.
+        status mapping on a date-based design) are omitted.
 
     Raises:
         AuditBlockedError: Under ``strictness="block"`` when a check blocks.
@@ -53,15 +61,19 @@ def audit(design: StudyDesign, *, strictness: str = "block") -> AuditReport:
         raise ValueError(f"strictness must be 'block' or 'warn', got {strictness!r}.")
 
     results: list[CheckResult] = []
+    not_evaluated: list[CheckResult] = []
     for check in registered_checks():
         result = check.evaluate(design)
         if result is None:
+            continue  # the check does not apply to this kind of design
+        if result.status is Status.NOT_EVALUATED:
+            not_evaluated.append(result)
             continue
         if strictness == "warn" and result.status is Status.BLOCK:
             result = replace(result, status=Status.WARN)
         results.append(result)
 
-    report = AuditReport(results=results, strictness=strictness)
+    report = AuditReport(results=results, strictness=strictness, not_evaluated=not_evaluated)
     if report.blocks:  # only possible under strictness='block'
         raise AuditBlockedError(report)
     # Mark the design audited ONLY on a clean (non-blocking) return, so estimators may materialize

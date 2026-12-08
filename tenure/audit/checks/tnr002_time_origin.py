@@ -24,7 +24,7 @@ class TimeOriginCheck(AuditCheck):
     def evaluate(self, design) -> CheckResult | None:
         start = design.analysis_start
         if start is None:
-            return None  # no observation-window reference to compare against
+            return self._without_window(design)
 
         frac_at_start = float((design.origin == start).mean())
         if frac_at_start < _WINDOW_ORIGIN_THRESHOLD:
@@ -59,4 +59,29 @@ class TimeOriginCheck(AuditCheck):
                 "is a same-date inception cohort, pass attest_origin_correct=True."
             ),
             details=details,
+        )
+
+    def _without_window(self, design) -> CheckResult:
+        """No ``analysis_start`` to compare origins against: say so, unless origin is attested."""
+        if design.attest_origin_correct is True:
+            return CheckResult(
+                self.id,
+                Status.PASS,
+                self.title,
+                "Origins are attested as each customer's true start (signup / first paid).",
+            )
+        return CheckResult(
+            self.id,
+            Status.NOT_EVALUATED,
+            self.title,
+            "Not evaluated: with no analysis_start, the audit cannot test whether origins were "
+            "set to the start of the data window instead of each customer's true signup -- a "
+            "mistake that makes everyone look newer and inflates retention.",
+            remediation=(
+                "Pass analysis_start (the date your data window begins), or, if origin is each "
+                "customer's true signup, declare attest_origin_correct=True."
+                if not getattr(design, "interval", False)
+                else "Interval designs carry no observation-window date; make sure origin_col is "
+                "each customer's true signup, not the date your data begins."
+            ),
         )

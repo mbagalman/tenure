@@ -86,9 +86,13 @@ def test_premium_customers_are_lower_risk():
 
 def test_provenance_metadata():
     cox = _fit()
-    report = tenure.audit(cox.design, strictness="block")  # event-date, no analysis_start -> clean
+    # No analysis_start: nothing fired, but the window questions are still open -- and the
+    # provenance says so instead of a bare "clean" (T-05).
+    report = tenure.audit(cox.design, strictness="block")
     scores = tenure.churn_risk_scores(cox, horizon=365.0, audit_report=report)
-    assert scores.metadata["audit_verdict"] == "clean (no findings)"
+    assert scores.metadata["audit_verdict"] == (
+        "clean (no findings); not evaluated: TNR001, TNR002"
+    )
     assert scores.metadata["covariates"] == ["tier", "age"]
     csv = scores.to_csv()
     assert "# horizon: 365.0" in csv

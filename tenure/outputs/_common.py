@@ -30,8 +30,13 @@ def audit_verdict(report) -> str:
     if report is None:
         return "not attached"
     if report.clean:
-        return "clean (no findings)"
-    return f"{len(report.blocks)} block(s), {len(report.warnings)} warning(s)"
+        verdict = "clean (no findings)"
+    else:
+        verdict = f"{len(report.blocks)} block(s), {len(report.warnings)} warning(s)"
+    open_checks = [r.check_id for r in getattr(report, "not_evaluated", [])]
+    if open_checks:
+        verdict += f"; not evaluated: {', '.join(open_checks)}"
+    return verdict
 
 
 def period_length_in_units(period: str, time_unit: str) -> float:
