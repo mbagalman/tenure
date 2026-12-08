@@ -34,6 +34,7 @@ from lifelines import KaplanMeierFitter
 from lifelines.utils import concordance_index
 
 from tenure._frame import ID
+from tenure.estimators.cox import predict_survival_aligned
 from tenure.estimators.survival import SurvivalFunction
 from tenure.exceptions import TenureValidationError
 from tenure.outputs._common import as_survival
@@ -196,7 +197,10 @@ def _conditional_survival_matrix(model, test_cohort, times) -> tuple[np.ndarray,
         encoded = design.encode_covariates(test_cohort.table).reindex(
             columns=fitter.params_.index, fill_value=0.0
         )
-        surv = fitter.predict_survival_function(encoded)
+        # A stratified model picks each subject's baseline hazard from the raw stratum label.
+        for col in getattr(model, "strata", None) or []:
+            encoded[col] = test_cohort.table[col].astype(str).to_numpy()
+        surv = predict_survival_aligned(fitter, encoded)
         return _condition_columns(surv.to_numpy(), surv.index.to_numpy(dtype=float), starts, times)
 
     survival = model if isinstance(model, SurvivalFunction) else getattr(model, "survival_", None)

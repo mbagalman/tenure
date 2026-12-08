@@ -123,6 +123,73 @@ def test_scoring_works_stratified():
     assert len(t) == len(design.derive())
 
 
+def _single_row_survival(model, row: pd.DataFrame, t: float) -> float:
+    """Oracle: one profile per call, so lifelines' per-stratum column reordering cannot occur."""
+    curves = model.predict_survival(row)
+    return float(curves.survival_at([t])["survival"].iloc[0])
+
+
+def test_scoring_stratified_pairs_each_customer_with_own_curve():
+    # Regression: lifelines returns stratified predictions grouped by stratum, not in input order;
+    # survival_at_horizon was read by position and landed on the wrong customers (v0.5-v0.9.0).
+    design = _design()
+    strat = CoxPH(strata=["plan"]).fit(design)
+    scores = tenure.churn_risk_scores(strat, horizon=365.0).table.set_index("id")
+    table = design.derive().set_index("id")
+    sample = table.groupby("plan").head(15).index  # both strata, interleaved in input order
+    encoded = strat.encode_for_prediction(design).set_axis(design.derive()["id"])
+    for cid in sample:
+        # Same lifelines call scoring makes (times=[h], which interpolates), one row at a time.
+        one = strat.fitter.predict_survival_function(encoded.loc[[cid]], times=[365.0])
+        want = float(one.iloc[0, 0])
+        assert scores.loc[cid, "survival_at_horizon"] == pytest.approx(want, rel=1e-12)
+
+
+def test_predict_survival_labels_profiles_correctly_across_strata():
+    design = _design()
+    strat = CoxPH(strata=["plan"]).fit(design)
+    profiles = pd.DataFrame(
+        {"plan": ["premium", "basic", "premium"], "age": [30.0, 50.0, 60.0]},
+        index=["young-premium", "mid-basic", "old-premium"],
+    )
+    multi = strat.predict_survival(profiles).survival_at([200.0]).set_index("group")["survival"]
+    for label in profiles.index:
+        want = _single_row_survival(strat, profiles.loc[[label]], 200.0)
+        assert multi[label] == pytest.approx(want, rel=1e-12)
+
+
+def test_brier_and_calibration_support_stratified_cox():
+    # Previously raised KeyError('plan'): the eval-clock prediction omitted the strata column.
+    from tenure.validation.metrics import _conditional_survival_matrix
+
+    # Staggered signups, so test customers sit at many tenures INSIDE the training support (a
+    # single signup date puts everyone at the support edge, where every prediction is flat 1.0).
+    df = _crossing_df()
+    offsets = np.random.default_rng(4).uniform(0, 700, len(df))
+    df["start"] = pd.Timestamp("2023-01-01") + pd.to_timedelta(offsets, unit="D")
+    df["churn"] = df["churn"] - pd.Timestamp("2024-01-01") + df["start"]
+    df["churn"] = df["churn"].where(df["churn"] <= pd.Timestamp("2026-05-31"))
+    train, test = tenure.temporal_holdout(_design(df), cutoff="2025-06-01")
+    strat = CoxPH(strata=["plan"]).fit(train)
+    times = [30.0, 90.0]
+    est, _ = _conditional_survival_matrix(strat, test, times)
+    assert len(np.unique(est[:, 1].round(6))) > 50  # non-degenerate: predictions really vary
+    table = test.table.reset_index(drop=True)
+    for i in list(range(0, len(table), max(len(table) // 20, 1))):
+        row = table.loc[[i], ["plan", "age"]]
+        start = float(table.loc[i, "eval_start"])
+        s_start = _single_row_survival(strat, row, start)
+        for j, t in enumerate(times):
+            want = _single_row_survival(strat, row, start + t) / s_start
+            assert est[i, j] == pytest.approx(want, rel=1e-10)
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore", UserWarning)  # VAL002 support notes are not under test
+        assert np.isfinite(tenure.integrated_brier(strat, test, times).estimate)
+        assert np.isfinite(
+            tenure.calibration(strat, test, horizon=90.0).metadata["calibration_error"]
+        )
+
+
 def test_encode_for_prediction_carries_strata():
     design = _design()
     strat = CoxPH(strata=["plan"]).fit(design)

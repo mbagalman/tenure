@@ -11,6 +11,7 @@ from dataclasses import dataclass, field
 import pandas as pd
 
 from tenure._frame import ID
+from tenure.estimators.cox import predict_survival_aligned
 from tenure.exceptions import TenureValidationError
 from tenure.outputs._common import audit_verdict
 
@@ -61,7 +62,7 @@ def churn_risk_scores(cox, design=None, *, horizon: float = 365.0, audit_report=
     encoded = cox.encode_for_prediction(design)
 
     risk_score = cox.fitter.predict_partial_hazard(encoded).to_numpy(dtype=float)
-    survival = cox.fitter.predict_survival_function(encoded, times=[float(horizon)])
+    survival = predict_survival_aligned(cox.fitter, encoded, times=[float(horizon)])
     survival_at_horizon = survival.iloc[0].to_numpy(dtype=float)
 
     scores = pd.DataFrame(

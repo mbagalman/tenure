@@ -28,6 +28,22 @@ _EVENT = "__event__"
 _ENTRY = "__entry__"
 
 
+def predict_survival_aligned(fitter, encoded: pd.DataFrame, times=None) -> pd.DataFrame:
+    """``fitter.predict_survival_function`` with one column per input row, IN INPUT ORDER.
+
+    A stratified lifelines fit predicts stratum by stratum and returns its columns grouped by
+    stratum, not in the order the rows were passed; reading them by position silently pairs
+    curves with the wrong rows. Every Tenure call site goes through here, which re-aligns the
+    columns to the input rows (positional, so duplicate index labels are safe too).
+    """
+    frame = encoded.reset_index(drop=True)
+    if times is None:
+        predicted = fitter.predict_survival_function(frame)
+    else:
+        predicted = fitter.predict_survival_function(frame, times=times)
+    return predicted.loc[:, list(range(len(frame)))]
+
+
 @dataclass
 class CoxDiagnosticReport:
     """Proportional-hazards diagnostic: a tidy per-covariate table plus pass/fail helpers."""
@@ -198,7 +214,7 @@ class CoxPH:
             if self.strata
             else self._design.encode_covariates(profiles)
         )
-        predicted = self._fitter.predict_survival_function(encoded)
+        predicted = predict_survival_aligned(self._fitter, encoded)
         labels = self._profile_labels(profiles)
         risk_times, n_at_risk, last_event_time = self._support
 

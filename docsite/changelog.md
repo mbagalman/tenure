@@ -9,6 +9,23 @@ Audit check IDs (TNR001-TNR005, VAL001-VAL003) are a stable public contract acro
 
 ## [Unreleased]
 
+### Fixed
+
+- **Stratified Cox predictions paired with the wrong rows.** For a stratified fit
+  (`CoxPH(strata=[...])`) lifelines returns survival predictions grouped by stratum rather than
+  in input order, and Tenure read them by position. Affected since v0.5.0:
+    - `churn_risk_scores`: `survival_at_horizon` was assigned to the wrong customers
+      (`risk_score` and `risk_percentile` were correct).
+    - `CoxPH.predict_survival` with several profiles whose strata were not already in sorted
+      order: curves were attached to the wrong profile labels. (`profile_grid` on the stratified
+      column happens to be in sorted order and was unaffected.)
+    - `brier`, `integrated_brier` and `calibration` raised `KeyError` on a stratified model; they
+      now support it.
+
+  **Re-run advisory:** re-run any `survival_at_horizon` or multi-profile `predict_survival` result
+  from a stratified Cox model produced with v0.5.0 through v0.9.0. Unstratified models are
+  unaffected.
+
 ## [0.9.0] -- 2026-12-07
 
 First public release on PyPI, and the 1.0 candidate. Publishes the intended-to-freeze API and
