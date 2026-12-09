@@ -9,6 +9,12 @@ Audit check IDs (TNR001-TNR006, VAL001-VAL003) are a stable public contract acro
 
 ## [Unreleased]
 
+## [0.9.4] -- 2026-12-08
+
+A correctness release from an external review: seven fixes, two of which change numbers --
+**see the re-run advisory under Fixed** if you use `CoxPH` with delayed entry, or Brier /
+calibration on parametric or hybrid curves.
+
 ### Changed
 
 - **Scope: official churn only.** Models for customers who simply go quiet (BG/NBD, Pareto/NBD)
@@ -474,7 +480,8 @@ with the study-design audit as the hero feature.
 - Packaging: MIT license, pyproject/hatchling, ruff, pytest, GitHub Actions (Linux + Windows),
   Python 3.10+.
 
-[Unreleased]: https://github.com/mbagalman/tenure/compare/v0.9.3...HEAD
+[Unreleased]: https://github.com/mbagalman/tenure/compare/v0.9.4...HEAD
+[0.9.4]: https://github.com/mbagalman/tenure/releases/tag/v0.9.4
 [0.9.3]: https://github.com/mbagalman/tenure/releases/tag/v0.9.3
 [0.9.2]: https://github.com/mbagalman/tenure/releases/tag/v0.9.2
 [0.9.1]: https://github.com/mbagalman/tenure/releases/tag/v0.9.1

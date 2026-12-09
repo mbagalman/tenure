@@ -18,7 +18,7 @@ decides the 1.0 surface.
 | v0.3 | Time-varying data | Interval (start-stop) designs, time-varying Cox, immortal-time prevention, landmarking |
 | v0.4 | Validation | Out-of-time holdout, C-index, IPCW Brier / IBS, calibration |
 | v0.5 | Adoption | Left-truncation-aware log-rank, parametric survival, stratified Cox, hybrid curves, panel-aware cross-validation |
-| v0.9 | 1.0 candidate | API freeze review and stability policy, vectorized log-rank, example gallery, PyPI release; 0.9.1 adds per-customer residual LTV and fixes stratified Cox predictions; 0.9.2 adds margin schedules, the resubscriber walkthrough, and "not evaluated" audit results; 0.9.3 adds window-cut detection (TNR006) and fixes Cox prediction on new designs |
+| v0.9 | 1.0 candidate | API freeze review and stability policy, vectorized log-rank, example gallery, PyPI release; 0.9.1 adds per-customer residual LTV and fixes stratified Cox predictions; 0.9.2 adds margin schedules, the resubscriber walkthrough, and "not evaluated" audit results; 0.9.3 adds window-cut detection (TNR006) and fixes Cox prediction on new designs; 0.9.4 fixes Cox survival under delayed entry and six smaller review findings |
 
 The [changelog](changelog.md) has the detail for each release.
 
