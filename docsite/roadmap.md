@@ -80,6 +80,9 @@ archived), with a note on when PyMC-Marketing's subscription model is the better
 - More gallery pages: cohort retention with log-rank, Cox with the stratified remedy,
   immortal time, validation end to end.
 - Regularization control (`l1_ratio`) on Cox.
+- An audit check for churn dates manufactured from an inactivity rule ("90 days idle =
+  churned"). Such a rule cannot label anyone in the last 90 days before the snapshot, so recorded
+  churn stops short of the data's end -- the mirror image of TNR006, and detectable the same way.
 
 ## What makes it 1.0
 
@@ -92,6 +95,15 @@ surface. From 1.0 the [stability policy](stability.md) is binding.
 
 Broader survival-analysis coverage, roughly in this order of likelihood: competing risks
 (cause-specific hazards, cumulative incidence), discrete-time hazard models for billing-cycle
-churn, recurrent-event and multi-state models, non-contractual models (BG/NBD, Pareto/NBD),
-production scoring and model persistence, polars support, exportable HTML/PDF reports and a
-visual theme system, interactive plots. See [Scope](scope.md) for where the boundary sits today.
+churn, recurrent-event and multi-state models, production scoring and model persistence, polars
+support, exportable HTML/PDF reports and a visual theme system, interactive plots. See
+[Scope](scope.md) for where the boundary sits today.
+
+## Not planned
+
+**Models for churn you cannot observe** (BG/NBD, Pareto/NBD and the like, for businesses where
+customers simply go quiet). Tenure is for businesses with an official churn event -- a
+cancellation, a non-renewal, a closure -- and its value is getting the design of that study
+right. Latent-attrition models are well served by
+[PyMC-Marketing](scope.md#which-tool-for-which-problem); Tenure points there instead of
+duplicating them.

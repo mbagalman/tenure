@@ -91,8 +91,9 @@ Tenure's beachhead is **contractual subscription businesses** (streaming/SVOD-li
 observed directly. It is intentionally focused (see [Scope](scope.md) for the full boundary and the
 one question that decides whether Tenure fits your problem):
 
-- It does **not** yet do non-contractual / latent-attrition models (BG/NBD, Pareto/NBD) -- those
-  are post-v1.0; today, [PyMC-Marketing](scope.md#which-tool-for-which-problem) covers them.
+- It does **not** do non-contractual / latent-attrition models (BG/NBD, Pareto/NBD), by design:
+  Tenure is for businesses with an official churn event. For customers who just go quiet,
+  [PyMC-Marketing](scope.md#which-tool-for-which-problem) is the tool.
 - It does **not** include competing-risks or multi-state estimators yet (the data model can
   represent them; the estimators come later).
 - It is **DataFrame-pure**: pandas in, you own your I/O. No warehouse connectors.

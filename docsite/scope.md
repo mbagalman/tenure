@@ -16,8 +16,8 @@ Tenure is the right tool.
 - **Yes, there is a real end event** (a cancellation, a non-renewal, an account closure, a
   disconnect): your churn is **contractual**. Tenure is built for this.
 - **No -- the customer simply goes quiet and might return** (no purchase in 90 days, an idle app):
-  your churn is **non-contractual / latent attrition**. Tenure does not model this yet; forcing it
-  to will bias your results. See [below](#not-yet-non-contractual-latent-attrition).
+  your churn is **non-contractual / latent attrition**. Tenure does not model this, by design;
+  forcing it to will bias your results. See [below](#out-of-scope-non-contractual-latent-attrition).
 
 ## In scope: contractual subscription churn
 
@@ -38,10 +38,9 @@ Irregular start and end dates are **not** a problem: `StudyDesign` takes arbitra
 dates and never assumes a fixed cycle. A bank account that opens on a random Tuesday and closes
 years later is as valid an input as a monthly SVOD subscription.
 
-## Not yet: non-contractual / latent attrition
+## Out of scope: non-contractual / latent attrition
 
-If your only signal that a customer left is **absence of activity**, Tenure is the wrong tool
-today. There is no true "churn event" -- only silence -- and the customer can always come back.
+If your only signal that a customer left is **absence of activity**, Tenure is the wrong tool. There is no true "churn event" -- only silence -- and the customer can always come back.
 
 Common examples:
 
@@ -57,10 +56,11 @@ Common examples:
     check assumes you are already in the contractual setting.
 
 The correct tools for latent attrition are **latent-dropout models** -- BG/NBD, Pareto/NBD, and
-Gamma-Gamma for the monetary side. Today, use
+Gamma-Gamma for the monetary side. Use
 [PyMC-Marketing](https://www.pymc-marketing.io/en/stable/guide/clv/clv_intro.html), which
-implements them (see [below](#which-tool-for-which-problem)). They are on Tenure's
-[roadmap](roadmap.md#after-10) after 1.0.
+implements them (see [below](#which-tool-for-which-problem)). Tenure deliberately stays out of
+this space: its value is getting the design of an *observed*-churn study right, and these models
+are well served elsewhere.
 
 ## The three cases, side by side
 
@@ -70,8 +70,8 @@ A useful way to place your own problem:
    reference case.
 2. **Subscription that starts and ends at any time** (a bank account, a SaaS seat) -- *fully
    supported*; irregular dates are fine because churn is still a real, observed event.
-3. **Any business that only infers loss from inactivity** (a grocer's 90-day rule) -- *not
-   supported yet*; this is non-contractual, and belongs to the post-v1.0 latent-attrition models.
+3. **Any business that only infers loss from inactivity** (a grocer's 90-day rule) -- *out of
+   scope*; this is non-contractual -- use a latent-attrition model (PyMC-Marketing).
 
 ## Which tool for which problem
 
@@ -112,4 +112,4 @@ Even within contractual churn, a few things are intentionally out of scope for n
   observed. That assumption is the boundary of this page.
 
 If your problem is contractual, head to the [quickstart](tutorials/quickstart.md). If it is not,
-Tenure is not your tool yet -- and it is better to know that before you have a chart.
+Tenure is not your tool -- and it is better to know that before you have a chart.

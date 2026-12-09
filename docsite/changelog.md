@@ -9,6 +9,13 @@ Audit check IDs (TNR001-TNR006, VAL001-VAL003) are a stable public contract acro
 
 ## [Unreleased]
 
+### Changed
+
+- **Scope: official churn only.** Models for customers who simply go quiet (BG/NBD, Pareto/NBD)
+  are no longer on the roadmap -- [PyMC-Marketing](scope.md#which-tool-for-which-problem) covers
+  them. Scope, Why Tenure and the [roadmap](roadmap.md#not-planned) now say so; an audit check for
+  churn dates manufactured from an inactivity rule is listed as a candidate instead.
+
 ## [0.9.3] -- 2026-12-08
 
 A correctness release: Cox prediction on a new design, plus a new audit check that can spot a
