@@ -13,7 +13,7 @@ import pandas as pd
 from tenure._frame import ID
 from tenure.estimators.cox import survival_at_step
 from tenure.exceptions import TenureValidationError
-from tenure.outputs._common import audit_verdict
+from tenure.outputs._common import audit_verdict, validate_horizon
 
 _SCORE_COLUMNS = ["id", "risk_score", "survival_at_horizon", "risk_percentile"]
 
@@ -59,6 +59,7 @@ def churn_risk_scores(cox, design=None, *, horizon: float = 365.0, audit_report=
             "single covariate row. For a TimeVaryingCox use .risk_scores() (per-interval risk) "
             "or .predict_survival(path) for a covariate path."
         )
+    horizon = validate_horizon(horizon)
     design = design if design is not None else cox.design
     table = design.derive()
     encoded = cox.encode_for_prediction(design)

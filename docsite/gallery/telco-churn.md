@@ -122,11 +122,12 @@ print([f"{r.check_id}:{r.status.name}" for r in report.warnings])
 ['TNR006:WARN']
 ```
 
-TNR001 is answered. TNR006 is not: nothing in the data can confirm the reading, and the warning
-now adds that it contradicts the declaration. We proceed with it *on the record* -- it travels
+TNR001 is answered. TNR006 is not: the warning now adds that the data can neither confirm nor
+contradict the declaration. We proceed with it *on the record* -- it travels
 in every output's audit verdict and stamps the chart below. *If* the reading is wrong, the
 numbers that follow are upper bounds. That visible caveat is the difference between this
 walkthrough and the thousand notebooks before it.
+
 ## 3. The classic result, survival-correctly
 
 ```python

@@ -158,9 +158,10 @@ def test_snapshot_label_with_delayed_entry_passes_churns_on_the_date_are_not_bef
 def test_too_few_churns_is_reported_not_silently_passed():
     df = _synthetic(0, n=3000)
     df = df[df["churn"].isna() | (df.index < 5)]  # keep only a handful of churners
-    result = _tnr006(_design(df))
-    assert result.status is Status.PASS
-    assert "nothing was checked" in result.message
+    report = tenure.audit(_design(df))
+    result = next(r for r in report.not_evaluated if r.check_id == "TNR006")
+    assert result.status is Status.NOT_EVALUATED
+    assert "too few churns" in result.message
 
 
 def test_interval_designs_are_checked_without_error():

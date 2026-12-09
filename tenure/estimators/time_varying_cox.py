@@ -21,6 +21,7 @@ import pandas as pd
 from lifelines import CoxTimeVaryingFitter, KaplanMeierFitter
 
 from tenure._frame import ENTRY, EVENT, EXIT, ID, as_estimator_frame, ensure_estimable
+from tenure.estimators.cox import require_covariates
 from tenure.estimators.survival import GroupCurve, SurvivalFunction
 from tenure.exceptions import TenureValidationError
 
@@ -113,7 +114,10 @@ class TimeVaryingCox:
     def encode_for_prediction(self, design) -> pd.DataFrame:
         """Encode a design's covariates, aligned to the fitted model's columns (missing -> 0)."""
         self._require_fitted()
-        encoded = design.encode_covariates(design.derive())
+        table = design.derive()
+        require_covariates(table, self._design.covariate_cols)
+        # The FITTED design's level mappings (see CoxPH.encode_for_prediction).
+        encoded = self._design.encode_covariates(table)
         return encoded.reindex(columns=self._fitter.params_.index, fill_value=0.0)
 
     def risk_scores(self, design=None) -> pd.DataFrame:
@@ -168,7 +172,10 @@ class TimeVaryingCox:
                 "predict_survival expects the path to start at tenure 0 (the customer's origin)."
             )
 
-        encoded = path.encode_covariates(derived).reindex(
+        require_covariates(derived, self._design.covariate_cols)
+        # The FITTED design's mappings: a one-customer path holding plan="premium" has its own
+        # mapping with "premium" as the baseline, which would score it as the training baseline.
+        encoded = self._design.encode_covariates(derived).reindex(
             columns=self._fitter.params_.index, fill_value=0.0
         )
         # lifelines centers covariates by the training mean, so its baseline cumulative hazard is

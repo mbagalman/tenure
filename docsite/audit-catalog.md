@@ -47,10 +47,11 @@ not to answer it.
 
 ### "Not evaluated" is not "pass"
 
-When a check applies to your design but cannot run because a declaration is missing, it is
+When a check applies to your design but cannot run -- a declaration is missing, or (TNR006) there
+is too little recorded churn to test -- it is
 reported as **not evaluated** -- in `report.not_evaluated`, in `to_markdown()`, and in the
 `audit_verdict` that travels with every output (for example
-`clean (no findings); not evaluated: TNR001, TNR002`). Each entry says which declaration would
+`clean (no findings); not evaluated: TNR001, TNR002`). Each entry says what would
 let it run. It does not block, because the design may well be fine; but it is an open question,
 and `report.clean` does not answer it.
 
@@ -180,7 +181,10 @@ dates that were simply never recorded.
 **How to clear it.** Find out when churn recording really began and model delayed entry from
 then (`event_observed_from=`); the corrected design passes. An attestation of complete history
 (`includes_pre_entry_churners=True`) does **not** silence it -- the warning then says the data
-contradicts the declaration, and it stays on the record (and on charts) if you proceed.
+contradicts the declaration (or, on a calendar rebuilt from one snapshot, that the data can
+neither confirm nor contradict it), and it stays on the record (and on charts) if you proceed.
+With fewer than 10 recorded churns there is nothing to test, and TNR006 reports **not
+evaluated**.
 
 ## Related guards
 

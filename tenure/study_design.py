@@ -70,8 +70,15 @@ def _resolve_duplicates(
             stacklevel=3,
         )
     keep = "last" if dedup_policy == "keep-most-recent" else "first"
-    origin = pd.to_datetime(data[origin_col], errors="raise").to_numpy()
-    by_origin = data.iloc[np.argsort(origin, kind="stable")]
+    origin = pd.to_datetime(data[origin_col], errors="raise")
+    if origin.isna().any():
+        # Must raise HERE: sorting puts null origins last, so dedup would silently drop them
+        # before _assemble's null-date guard could see them.
+        raise TenureValidationError(
+            f"{int(origin.isna().sum())} row(s) have a null {origin_col!r}; every row needs an "
+            "origin date before duplicates can be resolved by date."
+        )
+    by_origin = data.iloc[np.argsort(origin.to_numpy(), kind="stable")]
     return by_origin.drop_duplicates(subset=id_col, keep=keep).sort_index().reset_index(drop=True)
 
 

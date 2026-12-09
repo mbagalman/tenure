@@ -43,6 +43,8 @@ from tenure.outputs._common import (
     as_survival,
     audit_verdict,
     period_length_in_units,
+    validate_discount_rate,
+    validate_horizon,
 )
 from tenure.outputs._margin import describe as describe_margin
 from tenure.outputs._margin import schedule_matrix
@@ -171,6 +173,8 @@ def residual_ltv(
             "TimeVaryingCox.predict_survival(path) for an explicit hypothetical path."
         )
     is_cox = isinstance(model, CoxPH)
+    if is_cox:
+        model._require_fitted()  # a clear "fit first" error, before any fitted state is read
     if design is None:
         if not is_cox:
             raise TenureValidationError(
@@ -178,6 +182,11 @@ def residual_ltv(
                 "estimators do not keep it. Pass residual_ltv(estimator, design, ...)."
             )
         design = model.design
+    if is_cox and model.design.time_unit != design.time_unit:
+        raise TenureValidationError(
+            f"time_unit mismatch: the model was fitted in {model.design.time_unit!r} but the "
+            f"design's tenures are in {design.time_unit!r}. Fit and value on the same clock."
+        )
 
     table = design.derive()
     current = _current_mask(design, table)
@@ -262,17 +271,12 @@ def _terms(requested, period, time_unit, discount_rate, margin_clock) -> _Terms:
 
 
 def _validate_inputs(horizon, discount_rate, margin_clock) -> float:
-    requested = float(horizon)
-    if not math.isfinite(requested) or requested <= 0.0:
-        raise TenureValidationError(f"horizon must be finite and > 0; got {horizon!r}.")
+    requested = validate_horizon(horizon)
     if margin_clock not in ("tenure", "forward"):
         raise TenureValidationError(
             f"margin_clock must be 'tenure' or 'forward'; got {margin_clock!r}."
         )
-    if not math.isfinite(float(discount_rate)) or float(discount_rate) <= -1.0:
-        raise TenureValidationError(
-            f"discount_rate must be finite and > -1; got {discount_rate!r}."
-        )
+    validate_discount_rate(discount_rate)
     return requested
 
 

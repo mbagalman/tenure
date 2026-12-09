@@ -15,7 +15,13 @@ from typing import Any
 
 import pandas as pd
 
-from tenure.outputs._common import DEFAULT_MIN_AT_RISK, as_survival, period_length_in_units
+from tenure.outputs._common import (
+    DEFAULT_MIN_AT_RISK,
+    as_survival,
+    period_length_in_units,
+    validate_discount_rate,
+    validate_horizon,
+)
 from tenure.outputs._margin import schedules_by_group
 
 _LTV_COLUMNS = ["group", "requested_horizon", "effective_horizon", "ltv", "period", "truncated"]
@@ -62,8 +68,8 @@ def survival_weighted_ltv(
         horizon: LTV horizon, in the curve's ``time_unit`` (e.g. days).
         discount_rate: Optional per-period discount rate for NPV. Period ``m`` is discounted by
             ``(1 + discount_rate) ** (-m)``. Default ``0.0`` (no discounting).
-        period: The margin's period -- ``"day"``, ``"week"``, ``"month"``, or ``"year"`` --
-            reconciled against the curve's time unit. Default ``"month"``.
+        period: The margin's period -- ``"day"``, ``"week"``, or ``"month"`` -- reconciled
+            against the curve's time unit. Default ``"month"``.
         min_at_risk: Minimum at-risk count for a horizon to count as supported; drives the
             effective-horizon truncation.
 
@@ -72,7 +78,8 @@ def survival_weighted_ltv(
         ``effective_horizon``, ``ltv``, ``period``, and ``truncated``.
     """
     survival = as_survival(estimator)
-    requested = float(horizon)
+    requested = validate_horizon(horizon)
+    discount_rate = validate_discount_rate(discount_rate)
     length = period_length_in_units(period, survival.time_unit)
     schedules = schedules_by_group(period_margin, survival.groups)
     rows = []

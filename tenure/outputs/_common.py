@@ -2,7 +2,10 @@
 
 from __future__ import annotations
 
+import math
+
 from tenure.estimators.survival import SurvivalFunction
+from tenure.exceptions import TenureValidationError
 
 DEFAULT_HORIZONS = (30, 60, 90, 180, 365)
 DEFAULT_MIN_AT_RISK = 10
@@ -23,6 +26,24 @@ def as_survival(estimator) -> SurvivalFunction:
         "Expected a SurvivalFunction or a fitted estimator exposing .survival_, "
         f"got {type(estimator).__name__}."
     )
+
+
+def validate_horizon(horizon, name: str = "horizon") -> float:
+    """``horizon`` as a float; raise unless finite and > 0 (a NaN would read the curve's end)."""
+    value = float(horizon)
+    if not math.isfinite(value) or value <= 0.0:
+        raise TenureValidationError(f"{name} must be finite and > 0; got {horizon!r}.")
+    return value
+
+
+def validate_discount_rate(discount_rate) -> float:
+    """``discount_rate`` as a float; raise unless finite and > -1 (-1 divides by 0)."""
+    value = float(discount_rate)
+    if not math.isfinite(value) or value <= -1.0:
+        raise TenureValidationError(
+            f"discount_rate must be finite and > -1; got {discount_rate!r}."
+        )
+    return value
 
 
 def audit_verdict(report) -> str:

@@ -50,6 +50,9 @@ def expected_churns_before_first(design) -> dict | None:
     factor = unit_factor(design.time_unit)
     origin_days = table[ORIGIN].to_numpy("datetime64[ns]").astype("int64") / 86400e9
     entry = table[ENTRY].to_numpy(dtype=float)
+    # A row observed from tenure 0 is at risk AT 0 (a same-day cancellation is a churn at 0),
+    # but the risk set is entry < t <= exit; nudge those entries just below 0 so it holds.
+    at_risk_from = np.where(entry <= 0.0, -_EPS, entry)
     exit_ = table[EXIT].to_numpy(dtype=float)
 
     exit_days = origin_days + exit_ * factor
@@ -58,7 +61,8 @@ def expected_churns_before_first(design) -> dict | None:
 
     # Hazard from what was observed on/after the first churn date (events on that date count).
     post = exit_ >= t_first - _EPS
-    post_entry = np.sort(np.maximum(entry[post], t_first[post] - _EPS))
+    post_entry = np.sort(np.maximum(at_risk_from[post], t_first[post] - _EPS))
+    post_entry = np.where(post_entry <= 0.0, -_EPS, post_entry)
     post_exit = np.sort(exit_[post])
     times, deaths = np.unique(exit_[event == 1], return_counts=True)
     at_risk = np.searchsorted(post_entry, times, "left") - np.searchsorted(post_exit, times, "left")
@@ -81,7 +85,7 @@ def expected_churns_before_first(design) -> dict | None:
     before = np.minimum(exit_, t_first) > entry + _EPS
     # H(t_first - eps) = H(t_first-), robust to float round-off in t_first.
     upper_h = np.where(exits_early, cumulative(exit_), cumulative(t_first - _EPS))
-    expected = float(np.clip(upper_h - cumulative(entry), 0, None)[before].sum())
+    expected = float(np.clip(upper_h - cumulative(at_risk_from), 0, None)[before].sum())
     return {
         "first_churn_date": pd.Timestamp(round(first_day * 86400e9)).normalize(),
         "expected": expected,
@@ -104,10 +108,14 @@ class EventHistoryGapCheck(AuditCheck):
         if stat is None:
             return CheckResult(
                 self.id,
-                Status.PASS,
+                Status.NOT_EVALUATED,
                 self.title,
-                f"Too few churns (fewer than {_MIN_EVENTS}, or too thin a risk set) to test for "
-                "a gap in the event history; nothing was checked.",
+                f"Not evaluated: too few churns (fewer than {_MIN_EVENTS}, or too thin a risk set) "
+                "to test for a gap in the event history.",
+                remediation=(
+                    "Nothing to declare -- the test needs more recorded churn. A gap in the event "
+                    "history cannot be ruled out from this data; TNR001's question still applies."
+                ),
             )
         first = stat["first_churn_date"].date()
         details = {**stat, "first_churn_date": str(first)}
@@ -156,7 +164,12 @@ class EventHistoryGapCheck(AuditCheck):
                 f"before {first} (e.g. no cancellations allowed), delayed entry from that date "
                 "is still the correct design."
             )
-        if attested:
+        if attested and stat["single_exit_date"]:
+            message += (
+                " The data can neither confirm nor contradict the declaration "
+                "includes_pre_entry_churners=True."
+            )
+        elif attested:
             message += " This contradicts the declaration includes_pre_entry_churners=True."
         return CheckResult(
             self.id, Status.WARN, self.title, message, remediation=remediation, details=details

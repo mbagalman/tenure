@@ -10,6 +10,35 @@ Audit check IDs (TNR001-TNR006, VAL001-VAL003) are a stable public contract acro
 ## [Unreleased]
 
 **Audits may now return a new warning (TNR006)** on designs that used to audit clean -- see below.
+**If you scored or valued a design other than the one a Cox model was fitted on, see the re-run
+advisory under Fixed.**
+
+### Fixed
+
+- **Prediction on a new design used that design's category levels, not the model's.**
+  `CoxPH.encode_for_prediction` -- and through it `churn_risk_scores(cox, other_design)` and
+  `residual_ltv(cox, other_design)` -- and `TimeVaryingCox.encode_for_prediction`,
+  `risk_scores(other_design)` and `predict_survival(path)` one-hot encoded categorical
+  covariates with the *new* design's levels. If that design lacked the training baseline level
+  (say, scoring only premium and standard customers), or held a level never seen in training,
+  customers were silently scored as the wrong level or as the baseline. Hardest hit:
+  `TimeVaryingCox.predict_survival(path)` for a path holding a categorical covariate at a
+  non-baseline level, which was always computed as if at the baseline. Prediction now always
+  uses the fitted model's levels; an unseen level (or stratum) raises, as does a design missing
+  a covariate. Scoring the training design itself, and numeric covariates, were never affected.
+  **Re-run advisory:** re-run any of the calls above made on a design other than the training
+  design with categorical covariates, and any `TimeVaryingCox.predict_survival(path)` with a
+  categorical covariate (all versions up to 0.9.2).
+- `residual_ltv` with a `CoxPH` now rejects a design whose `time_unit` differs from the model's
+  (it mixed months and days silently), and an unfitted `CoxPH` gets a clear "fit first" error.
+- `churn_risk_scores` rejects a non-finite or non-positive `horizon` (a NaN read the end of the
+  curve); `survival_weighted_ltv` validates `horizon` and `discount_rate` like `residual_ltv`
+  (`discount_rate=-1` raised `ZeroDivisionError`).
+- `dedup_policy="keep-first"` silently dropped a duplicated customer's row with a null origin;
+  it now raises, as every other null origin does.
+- TNR006 (unreleased): too few churns to test is now *not evaluated*, not a pass; on a calendar
+  rebuilt from one snapshot it no longer claims to contradict `includes_pre_entry_churners=True`;
+  same-day cancellations now count toward the hazard.
 
 ### Added
 

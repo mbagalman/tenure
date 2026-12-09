@@ -44,6 +44,16 @@ def predict_survival_aligned(fitter, encoded: pd.DataFrame, times=None) -> pd.Da
     return predicted.loc[:, list(range(len(frame)))]
 
 
+def require_covariates(table: pd.DataFrame, covariate_cols) -> None:
+    """Raise if ``table`` lacks any covariate the model was fitted on."""
+    missing = [c for c in covariate_cols if c not in table.columns]
+    if missing:
+        raise TenureValidationError(
+            f"The design is missing covariate column(s) {missing} the model was fitted on. "
+            "Build it with the same covariate_cols as the training design."
+        )
+
+
 def survival_at_step(fitter, encoded: pd.DataFrame, t: float, chunk: int = 2000) -> np.ndarray:
     """Each row's predicted survival at ``t``, read off the right-continuous STEP curve.
 
@@ -207,10 +217,18 @@ class CoxPH:
         """
         self._require_fitted()
         table = design.derive()
-        encoded = design.encode_covariates(table)
+        require_covariates(table, self._design.covariate_cols)
+        # Encode with the FITTED design's level mappings, never the new design's: a design whose
+        # own levels differ (a subset missing the baseline level, or an unseen level) would
+        # otherwise be one-hot encoded against a different baseline and silently mis-scored.
+        encoded = (
+            self._encode_with_strata(table)
+            if self.strata
+            else self._design.encode_covariates(table)
+        )
         aligned = encoded.reindex(columns=self._fitter.params_.index, fill_value=0.0)
         for col in self.strata:
-            aligned[col] = table[col].astype(str).to_numpy()
+            aligned[col] = encoded[col].to_numpy()
         return aligned
 
     def predict_survival(self, profiles) -> SurvivalFunction:
