@@ -18,7 +18,7 @@ decides the 1.0 surface.
 | v0.3 | Time-varying data | Interval (start-stop) designs, time-varying Cox, immortal-time prevention, landmarking |
 | v0.4 | Validation | Out-of-time holdout, C-index, IPCW Brier / IBS, calibration |
 | v0.5 | Adoption | Left-truncation-aware log-rank, parametric survival, stratified Cox, hybrid curves, panel-aware cross-validation |
-| v0.9 | 1.0 candidate | API freeze review and stability policy, vectorized log-rank, example gallery, PyPI release; 0.9.1 adds per-customer residual LTV and fixes stratified Cox predictions; 0.9.2 adds margin schedules, the resubscriber walkthrough, and "not evaluated" audit results |
+| v0.9 | 1.0 candidate | API freeze review and stability policy, vectorized log-rank, example gallery, PyPI release; 0.9.1 adds per-customer residual LTV and fixes stratified Cox predictions; 0.9.2 adds margin schedules, the resubscriber walkthrough, and "not evaluated" audit results; 0.9.3 adds window-cut detection (TNR006) and fixes Cox prediction on new designs |
 
 The [changelog](changelog.md) has the detail for each release.
 
@@ -61,14 +61,14 @@ history actually reaches. The audit forces that question; it cannot answer it fo
 checks read the data and which need your declaration, and a check that is missing its
 declaration is reported *not evaluated* instead of being skipped silently.
 
-### Spotting a window cut from the data -- done, unreleased
+### Spotting a window cut from the data -- shipped in 0.9.3
 
 Some window cuts do leave a trace: a long stretch of signups with no recorded churn at all,
 then churn appearing abruptly on one date. The new check
 [TNR006](audit-catalog.md#tnr006-event-history-gap) flags that pattern as evidence (not proof),
-names the date, and says how many churns were expected before it. Ships in the next release.
+names the date, and says how many churns were expected before it.
 
-### How Tenure relates to other tools -- done, unreleased
+### How Tenure relates to other tools -- shipped in 0.9.3
 
 The [Scope](scope.md#which-tool-for-which-problem) page now places Tenure next to lifelines,
 scikit-survival, and the customer-lifetime-value libraries (PyMC-Marketing; lifetimes, now

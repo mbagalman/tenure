@@ -9,6 +9,11 @@ Audit check IDs (TNR001-TNR006, VAL001-VAL003) are a stable public contract acro
 
 ## [Unreleased]
 
+## [0.9.3] -- 2026-12-08
+
+A correctness release: Cox prediction on a new design, plus a new audit check that can spot a
+window cut in the data itself.
+
 **Audits may now return a new warning (TNR006)** on designs that used to audit clean -- see below.
 **If you scored or valued a design other than the one a Cox model was fitted on, see the re-run
 advisory under Fixed.**
@@ -36,7 +41,7 @@ advisory under Fixed.**
   (`discount_rate=-1` raised `ZeroDivisionError`).
 - `dedup_policy="keep-first"` silently dropped a duplicated customer's row with a null origin;
   it now raises, as every other null origin does.
-- TNR006 (unreleased): too few churns to test is now *not evaluated*, not a pass; on a calendar
+- TNR006, refined before release (after review): too few churns to test is now *not evaluated*, not a pass; on a calendar
   rebuilt from one snapshot it no longer claims to contradict `includes_pre_entry_churners=True`;
   same-day cancellations now count toward the hazard.
 
@@ -428,7 +433,8 @@ with the study-design audit as the hero feature.
 - Packaging: MIT license, pyproject/hatchling, ruff, pytest, GitHub Actions (Linux + Windows),
   Python 3.10+.
 
-[Unreleased]: https://github.com/mbagalman/tenure/compare/v0.9.2...HEAD
+[Unreleased]: https://github.com/mbagalman/tenure/compare/v0.9.3...HEAD
+[0.9.3]: https://github.com/mbagalman/tenure/releases/tag/v0.9.3
 [0.9.2]: https://github.com/mbagalman/tenure/releases/tag/v0.9.2
 [0.9.1]: https://github.com/mbagalman/tenure/releases/tag/v0.9.1
 [0.9.0]: https://github.com/mbagalman/tenure/releases/tag/v0.9.0
