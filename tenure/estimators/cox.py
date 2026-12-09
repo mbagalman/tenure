@@ -54,6 +54,77 @@ def require_covariates(table: pd.DataFrame, covariate_cols) -> None:
         )
 
 
+def _breslow_increments(
+    times: np.ndarray, entry: np.ndarray, exit_: np.ndarray, event: np.ndarray, hazard: np.ndarray
+) -> np.ndarray:
+    """Breslow baseline-hazard increment at each of ``times`` over the ENTRY-AWARE risk set.
+
+    ``dH0(t) = d(t) / sum(hazard_i : entry_i < t <= exit_i)`` -- the same risk-set convention as
+    delayed-entry KM, the log-rank test and lifelines' own CoxTimeVaryingFitter. Times with no
+    event, or no one at risk, get 0.
+    """
+    order_exit = np.argsort(exit_, kind="stable")
+    order_entry = np.argsort(entry, kind="stable")
+    cum_exit = np.concatenate([[0.0], np.cumsum(hazard[order_exit])])
+    cum_entry = np.concatenate([[0.0], np.cumsum(hazard[order_entry])])
+    sorted_exit = exit_[order_exit]
+    sorted_entry = entry[order_entry]
+    total = cum_exit[-1]
+    # sum over exit >= t  minus  sum over entry >= t  ==  sum over (entry < t <= exit)
+    exit_ge = total - cum_exit[np.searchsorted(sorted_exit, times, side="left")]
+    entry_ge = total - cum_entry[np.searchsorted(sorted_entry, times, side="left")]
+    at_risk = exit_ge - entry_ge
+    deaths = np.zeros(len(times))
+    is_event = event == 1
+    pos = np.searchsorted(times, exit_[is_event])
+    np.add.at(deaths, pos, 1.0)
+    with np.errstate(divide="ignore", invalid="ignore"):
+        inc = np.where((deaths > 0) & (at_risk > 0), deaths / at_risk, 0.0)
+    return inc
+
+
+def correct_baseline_for_entry(fitter, frame: pd.DataFrame) -> None:
+    """Replace a fitted CoxPHFitter's baseline hazard with the entry-aware Breslow estimate.
+
+    lifelines uses ``entry_col`` for the partial likelihood (so the coefficients are right) but
+    builds the Breslow baseline from the reverse cumulative sum over DURATIONS alone, counting a
+    subject as at risk at every time before its exit -- including times before it entered. Under
+    delayed entry that inflates the risk set, shrinks the baseline hazard and overstates absolute
+    survival (and everything downstream: retention, LTV, scoring, validation). This recomputes the
+    baseline per stratum on the risk set ``entry < t <= exit`` and writes it back in lifelines' own
+    layout (same index and columns), so every prediction path inherits the correction. Without
+    delayed entry (all entries 0, exits > 0) the result equals lifelines' baseline.
+    """
+    base = fitter.baseline_hazard_
+    times = base.index.to_numpy(dtype=float)
+    hazard = np.exp(
+        fitter.predict_log_partial_hazard(frame[fitter.params_.index]).to_numpy(dtype=float)
+    )
+    # Read from OUR frame (row order known), not fitter.durations: a stratified lifelines fit
+    # re-sorts its stored arrays by stratum.
+    entry = frame[_ENTRY].to_numpy(dtype=float)
+    exit_ = frame[_DURATION].to_numpy(dtype=float)
+    event = frame[_EVENT].to_numpy(dtype=int)
+    corrected = pd.DataFrame(0.0, index=base.index, columns=base.columns)
+    if fitter.strata:
+        positions = frame.reset_index(drop=True).groupby(fitter.strata, sort=True).indices
+        if set(positions) != set(base.columns):
+            raise RuntimeError("Stratum labels do not match lifelines' baseline columns.")
+        for name, idx in positions.items():
+            corrected[name] = _breslow_increments(
+                times, entry[idx], exit_[idx], event[idx], hazard[idx]
+            )
+    else:
+        corrected.iloc[:, 0] = _breslow_increments(times, entry, exit_, event, hazard)
+    # lifelines' CoxPHFitter is a facade whose __getattr__ forwards to the fitted inner model, and
+    # prediction runs on that inner model -- so write there. Assigning on the facade would only
+    # shadow the attribute for readers while predictions kept the uncorrected baseline.
+    model = fitter.__dict__.get("_model", fitter)
+    model.baseline_hazard_ = corrected
+    model.baseline_cumulative_hazard_ = model._compute_baseline_cumulative_hazard(corrected)
+    model.baseline_survival_ = model._compute_baseline_survival()
+
+
 def survival_at_step(fitter, encoded: pd.DataFrame, t: float, chunk: int = 2000) -> np.ndarray:
     """Each row's predicted survival at ``t``, read off the right-continuous STEP curve.
 
@@ -175,6 +246,7 @@ class CoxPH:
             entry_col=_ENTRY,
             strata=self.strata or None,
         )
+        correct_baseline_for_entry(fitter, frame)
         self._fitter = fitter
         self._support = self._training_support(table)
         self._training_frame = frame

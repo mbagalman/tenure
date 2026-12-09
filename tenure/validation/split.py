@@ -19,9 +19,9 @@ from dataclasses import dataclass
 import numpy as np
 import pandas as pd
 
-from tenure._frame import ENTRY, EVENT, EXIT, ID, ORIGIN, ensure_estimable, unit_factor
+from tenure._frame import ENTRY, EVENT, EXIT, ID, ORIGIN, STATUS, ensure_estimable, unit_factor
 from tenure.exceptions import TenureValidationError
-from tenure.study_design import StudyDesign
+from tenure.study_design import StudyDesign, _build_covariate_mappings
 from tenure.validation.result import VAL001_RANDOM_SPLIT
 
 
@@ -147,17 +147,10 @@ def temporal_holdout(design, cutoff):
             f"no subjects are at risk at cutoff {cutoff_ts.date()}; choose an earlier cutoff."
         )
 
-    train_design = StudyDesign.from_intervals(
-        pd.DataFrame(train_rows),
-        id_col=ID,
-        origin_col=ORIGIN,
-        interval_start_col="start",
-        interval_end_col="end",
-        event_col="event",
-        covariate_cols=covariate_cols,
-        group_cols=group_cols,
-        time_unit=time_unit,
-    )
+    if not design.interval:
+        train_design = _single_spell_train(design, cutoff_ts, factor, covariate_cols)
+    else:
+        train_design = _interval_train(train_rows, covariate_cols, group_cols, time_unit)
 
     ordered = [ID, "eval_start", "eval_duration", "eval_event", *carry]
     test_table = pd.DataFrame(test_table_rows)[ordered]
@@ -169,6 +162,65 @@ def temporal_holdout(design, cutoff):
         covariate_cols=covariate_cols,
     )
     return train_design, test_cohort
+
+
+def _single_spell_train(design, cutoff_ts, factor, covariate_cols) -> StudyDesign:
+    """The training design for a single-spell input, built from the parent's canonical rows.
+
+    Each subject's row is kept if observation began before its cutoff tenure, with exit clipped to
+    the cutoff and any post-cutoff event turned into censoring. Building it directly (rather than
+    re-ingesting through ``from_intervals``) keeps the tenures bit-exact and preserves a valid
+    same-day churn (entry == exit == 0), which an interval design rightly rejects as zero-length.
+    Covariate mappings are rebuilt from the TRAINING rows, so a level seen only after the cutoff
+    does not become an all-zero dummy column.
+    """
+    table = design.canonical
+    c = ((cutoff_ts - table[ORIGIN]) / pd.to_timedelta(1, unit="D") / factor).to_numpy(float)
+    keep = table[ENTRY].to_numpy(dtype=float) < c
+    rows = table.loc[keep].reset_index(drop=True)
+    c = c[keep]
+    exits = rows[EXIT].to_numpy(dtype=float)
+    after = exits > c
+    rows[EXIT] = np.where(after, c, exits)
+    rows[EVENT] = np.where(after, 0, rows[EVENT].to_numpy(dtype=int))
+    rows[STATUS] = np.where(after, "active", rows[STATUS].astype(object).to_numpy())
+    train = StudyDesign(
+        canonical=rows,
+        analysis_start=design.analysis_start,
+        event_observed_from=design.event_observed_from,
+        entry_modeled=design.entry_modeled,
+        includes_pre_entry_churners=design.includes_pre_entry_churners,
+        group_cols=list(design.group_cols),
+        time_unit=design.time_unit,
+        covariate_cols=list(covariate_cols),
+        covariate_mappings=_build_covariate_mappings(rows, covariate_cols),
+        interval=False,
+        attest_origin_correct=design.attest_origin_correct,
+        attest_invariant_covariates=list(design.attest_invariant_covariates),
+        status_map=design.status_map,
+        n_excluded=design.n_excluded,
+        n_unmapped=design.n_unmapped,
+        unmapped_statuses=list(design.unmapped_statuses),
+        informative_censoring_statuses=list(design.informative_censoring_statuses),
+        active_as_of=cutoff_ts,  # the training snapshot IS the cutoff
+    )
+    # temporal_holdout already required the parent to be estimable; carry that gate.
+    train.audited = design.audited
+    return train
+
+
+def _interval_train(train_rows, covariate_cols, group_cols, time_unit) -> StudyDesign:
+    return StudyDesign.from_intervals(
+        pd.DataFrame(train_rows),
+        id_col=ID,
+        origin_col=ORIGIN,
+        interval_start_col="start",
+        interval_end_col="end",
+        event_col="event",
+        covariate_cols=covariate_cols,
+        group_cols=group_cols,
+        time_unit=time_unit,
+    )
 
 
 def random_split(design, *, test_fraction: float = 0.25, seed: int = 0):

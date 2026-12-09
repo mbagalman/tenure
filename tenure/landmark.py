@@ -14,7 +14,7 @@ from __future__ import annotations
 
 import pandas as pd
 
-from tenure._frame import ENTRY, EVENT, EXIT, ID, ORIGIN, unit_factor
+from tenure._frame import ENTRY, EVENT, EXIT, ID, ORIGIN, ensure_estimable, unit_factor
 from tenure.exceptions import TenureValidationError
 from tenure.study_design import StudyDesign
 
@@ -30,6 +30,7 @@ def landmark(design, landmark_time: float) -> StudyDesign:
         raise TenureValidationError(
             "landmark() expects an interval design built with StudyDesign.from_intervals."
         )
+    ensure_estimable(design)  # a blocked design must not be laundered into a fresh, unblocked one
     covariate_cols = list(getattr(design, "covariate_cols", []) or [])
     table = design.canonical
     factor = unit_factor(design.time_unit)

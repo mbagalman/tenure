@@ -213,6 +213,9 @@ class StudyDesign:
         # Set True once audit() has run on this design; gates fitting when rows were silently
         # dropped (n_unmapped > 0) so the low-level path cannot bypass the design audit.
         self.audited = False
+        # Check IDs of the last strict audit's blocking findings; non-empty -> unfittable until a
+        # clean or strictness="warn" audit returns (ensure_estimable enforces it).
+        self.audit_blocked: list[str] = []
 
     @property
     def origin(self) -> pd.Series:
@@ -308,7 +311,15 @@ class StudyDesign:
         exit_tenure = pd.Series(to_tenure(exit_date, origin, time_unit)).clip(lower=0.0)
 
         if entry_col is not None:
-            entry_date = pd.to_datetime(data[entry_col], errors="raise")
+            entry_date = pd.to_datetime(data[entry_col], errors="raise").reset_index(drop=True)
+            if entry_date.isna().any():
+                bad = int(entry_date.isna().sum())
+                raise TenureValidationError(
+                    f"{bad} row(s) have a missing {entry_col!r} date. An explicit entry column "
+                    "declares when each subject's observation began; a blank one would leave the "
+                    "delayed-entry risk set undefined. Fill it (use the origin date for subjects "
+                    "observed from signup) or drop those rows."
+                )
             entry_tenure = pd.Series(to_tenure(entry_date, origin, time_unit)).clip(lower=0.0)
         elif event_observed_from_ts is not None:
             entry_tenure = pd.Series(to_tenure(event_observed_from_ts, origin, time_unit)).clip(
@@ -491,7 +502,9 @@ class StudyDesign:
 
         Each status maps to one of {event, censored, exclude}. Excluded rows are dropped and
         counted (``n_excluded``); statuses absent from the map are also dropped and counted
-        (``n_unmapped``) and flagged by the audit (TNR003) -- never silently coerced.
+        (``n_unmapped``) and flagged by the audit (TNR003) -- never silently coerced. An exit after
+        ``active_as_of`` is censored at the snapshot (the subject was active then), as in
+        ``from_event_dates``: a post-snapshot outcome never enters the fit.
         """
         group_cols = list(group_cols or [])
         covariate_cols = list(covariate_cols or [])
@@ -528,6 +541,14 @@ class StudyDesign:
         exit_date = pd.to_datetime(kept[exit_col], errors="raise")
         event = (kept_intent == "event").astype(int)
         status_label = kept[status_col].reset_index(drop=True)
+
+        # As-of censoring, as in from_event_dates: an exit after the snapshot is in the future
+        # relative to active_as_of, so it cannot be an observed outcome. Censor it at the snapshot
+        # (the subject was active then) instead of letting a future churn enter the fit.
+        after_snapshot = (exit_date > active_as_of_ts).to_numpy()
+        if after_snapshot.any():
+            exit_date = exit_date.where(~after_snapshot, active_as_of_ts)
+            event = event.where(~after_snapshot, 0)
 
         # Informative censoring: censored rows that exit before the snapshot are not ordinary
         # administrative right-censoring (TNR003 warns).

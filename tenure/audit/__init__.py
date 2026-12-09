@@ -76,6 +76,11 @@ def audit(design: StudyDesign, *, strictness: str = "block") -> AuditReport:
 
     report = AuditReport(results=results, strictness=strictness, not_evaluated=not_evaluated)
     if report.blocks:  # only possible under strictness='block'
+        # Persist the block on the design so catching the error cannot be followed by a fit:
+        # ensure_estimable() refuses a blocked design. An explicit strictness="warn" re-audit is
+        # the documented override and clears it below.
+        if hasattr(design, "audited"):
+            design.audit_blocked = [r.check_id for r in report.blocks]
         raise AuditBlockedError(report)
     # Mark the design audited ONLY on a clean (non-blocking) return, so estimators may materialize
     # it even when it dropped unmapped-status rows -- the user has now been shown that finding
@@ -83,4 +88,5 @@ def audit(design: StudyDesign, *, strictness: str = "block") -> AuditReport:
     # blocked design, bypassing ensure_estimable().
     if hasattr(design, "audited"):
         design.audited = True
+        design.audit_blocked = []
     return report

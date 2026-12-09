@@ -78,12 +78,23 @@ def ensure_estimable(design) -> None:
     ``from_status`` drops rows whose status is absent from ``status_map`` (counting them in
     ``n_unmapped``) and relies on TNR003 to block. A low-level caller that fits directly would
     otherwise compute curves on a silently-reduced cohort -- so estimators call this first.
+
+    It also refuses a design whose last strict audit BLOCKED: catching ``AuditBlockedError`` must
+    not be a way to fit the design anyway. Re-auditing with ``strictness="warn"`` is the explicit
+    override (it returns a report and clears the block).
     """
     if getattr(design, "n_unmapped", 0) and not getattr(design, "audited", False):
         raise TenureValidationError(
             f"This design dropped {design.n_unmapped} row(s) whose status was not in status_map, "
             "so the cohort is silently incomplete. Run audit(design) first (it reports this as "
             "TNR003), or extend status_map to cover every status."
+        )
+    blocked = getattr(design, "audit_blocked", None)
+    if blocked:
+        raise TenureValidationError(
+            f"This design was blocked by its audit ({', '.join(blocked)}), so it cannot be fitted. "
+            "Fix the design, or re-run audit(design, strictness='warn') to proceed with the "
+            "findings downgraded to warnings."
         )
 
 

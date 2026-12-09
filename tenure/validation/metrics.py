@@ -183,6 +183,27 @@ def _condition_columns(S, tindex, starts, times) -> tuple[np.ndarray, int]:
     return np.clip(est, 0.0, 1.0), n_extrapolated
 
 
+def _condition_curve(curve, starts, times) -> tuple[np.ndarray, int]:
+    """Per-subject conditional survival from ONE cohort curve, via the curve's own ``at``.
+
+    Evaluates the curve itself rather than its stored ``times``/``survival`` arrays: for a
+    parametric or hybrid curve those arrays are only a plotting grid over the observed range, and
+    reading them as a step function would discard the fitted tail. Extrapolated cells are those
+    past the curve's own supported horizon (its ``effective_horizon`` rule with no at-risk floor):
+    the last event for KM, unlimited for a parametric model, the tail's reach for a hybrid.
+    """
+    starts = np.asarray(starts, dtype=float)
+    times = np.asarray(times, dtype=float)
+    query = starts[:, None] + times[None, :]
+    s_start = np.asarray(curve.at(starts)[0], dtype=float)
+    s_query = np.asarray(curve.at(query.ravel())[0], dtype=float).reshape(query.shape)
+    safe = np.where(s_start > 0, s_start, 1.0)[:, None]
+    est = np.where(s_start[:, None] > 0, s_query / safe, 0.0)
+    support = curve.effective_horizon(np.inf, 1)
+    n_extrapolated = int((query > support).sum())
+    return np.clip(est, 0.0, 1.0), n_extrapolated
+
+
 def _conditional_survival_matrix(model, test_cohort, times) -> tuple[np.ndarray, int]:
     """(n_test, n_times) predicted survival on the eval clock, dispatched by model type (A3)."""
     starts = test_cohort.table["eval_start"].to_numpy(dtype=float)
@@ -210,9 +231,7 @@ def _conditional_survival_matrix(model, test_cohort, times) -> tuple[np.ndarray,
                 "Brier/IBS for a grouped survival function needs a per-subject group mapping; "
                 "not yet supported."
             )
-        curve = survival.curve(survival.groups[0])
-        cohort = np.tile(curve.survival.reshape(-1, 1), (1, len(starts)))
-        return _condition_columns(cohort, np.asarray(curve.times, dtype=float), starts, times)
+        return _condition_curve(survival.curve(survival.groups[0]), starts, times)
 
     raise TenureValidationError(
         f"Brier/IBS support CoxPH and overall survival functions; got {type(model).__name__}. "

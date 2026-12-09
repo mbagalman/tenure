@@ -32,6 +32,10 @@ class GroupCurve:
     risk_times: np.ndarray = field(default_factory=lambda: np.array([0.0]))
     n_at_risk: np.ndarray = field(default_factory=lambda: np.array([0.0]))
     last_event_time: float = 0.0
+    # Where the curve itself stops being defined, independent of the cohort's support (e.g. a
+    # time-varying Cox prediction ends at the covariate path's last stop). Caps the effective
+    # horizon; infinite means no such limit.
+    support_end: float = float("inf")
 
     def at(self, t: np.ndarray) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
         """Step lookup of survival (+ CI): value at the last jump time <= t (right-continuous)."""
@@ -75,7 +79,7 @@ class GroupCurve:
         to zero -- support there runs to the last adequately-sized risk set (or, for a small cohort
         that never reaches ``min_at_risk``, the last observation time).
         """
-        h = float(requested)
+        h = min(float(requested), float(self.support_end))
         if self.last_event_time > 0.0:
             h = min(h, float(self.last_event_time))
         if len(self.n_at_risk) and self.n_at_risk.max() >= min_at_risk:

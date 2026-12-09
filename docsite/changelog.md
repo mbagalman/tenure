@@ -15,6 +15,40 @@ Audit check IDs (TNR001-TNR006, VAL001-VAL003) are a stable public contract acro
   are no longer on the roadmap -- [PyMC-Marketing](scope.md#which-tool-for-which-problem) covers
   them. Scope, Why Tenure and the [roadmap](roadmap.md#not-planned) now say so; an audit check for
   churn dates manufactured from an inactivity rule is listed as a candidate instead.
+- **`from_status` censors an exit after `active_as_of` at the snapshot**, as `from_event_dates`
+  always has. Such a row was kept as an observed churn, letting a future outcome into the fit.
+
+### Fixed
+
+**Re-run advisory:** results from `CoxPH` on a design with **delayed entry** (an `entry_col` or
+`event_observed_from`), and Brier/calibration scores for `ParametricSurvival` or
+`hybrid_survival` curves, change in this release -- see the first two items.
+
+- **Cox survival under delayed entry used the wrong risk set.** lifelines uses the entry times
+  when it fits the coefficients, but builds the baseline hazard as if every customer were at risk
+  from tenure 0 -- including customers not yet observed. The baseline came out too small, so
+  absolute survival was overstated: `CoxPH.predict_survival`, the `survival_at_horizon` column of
+  `churn_risk_scores`, `residual_ltv` with a Cox model, and Brier/calibration of a Cox model.
+  Tenure now recomputes the baseline on the correct risk set (subjects who have entered and not
+  yet exited), per stratum. Coefficients, hazard ratios, risk ranks and the C-index were never
+  affected, nor were designs without delayed entry (all versions up to 0.9.3).
+- **Brier and calibration scored a parametric or hybrid curve's plotting grid**, not the fitted
+  curve, holding the last grid value flat past the training data -- exactly where those models
+  are meant to project. They now evaluate the curve itself, and report extrapolation using the
+  curve's own horizon rule (none for a parametric model). Kaplan-Meier and Cox scores are
+  unchanged; for Kaplan-Meier, `pct_extrapolated` now counts from the last observed churn rather
+  than the last observation, so it can read slightly higher.
+- **`TimeVaryingCox.predict_survival(path)` claimed support past the path's end.** Retention
+  beyond the path's last stop came back `supported=True` and RMST/LTV integrated the flat
+  remainder untruncated. The curve's supported horizon now ends at the path's last stop.
+- **Catching `AuditBlockedError` no longer lets you fit the design anyway.** A strict audit that
+  blocks now marks the design unfittable for every estimator, `temporal_holdout` and `landmark`.
+  Re-running `audit(design, strictness="warn")` is the explicit override.
+- **A blank date in an explicit entry column now raises.** It became a missing entry tenure that
+  passed TNR001 and reached the estimators.
+- **`temporal_holdout` no longer fails on a same-day churn** (signup and churn on one day). The
+  training design for a single-spell study is now built from the original rows rather than
+  rebuilt as intervals, which also keeps tenures exact.
 
 ## [0.9.3] -- 2026-12-08
 

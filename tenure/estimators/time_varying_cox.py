@@ -216,6 +216,9 @@ class TimeVaryingCox:
             risk_times=risk_times,
             n_at_risk=n_at_risk,
             last_event_time=last_event_time,
+            # The path defines covariates only up to its last stop: past it the curve is held
+            # flat, not predicted, so retention flags it unsupported and RMST/LTV truncate there.
+            support_end=max_stop,
         )
         return SurvivalFunction({label: curve}, time_unit=self._design.time_unit)
 
