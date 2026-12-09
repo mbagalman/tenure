@@ -9,8 +9,8 @@ on:
       - "mkdocs.yml"
       - "pyproject.toml"
       - ".github/workflows/docs.yml"
-  release:
-    types: [published]
+  # No `release:` trigger: a release runs on the tag ref, which the github-pages environment
+  # (deploys from main only) rejects. The release commit's push to main already deploys.
   workflow_dispatch:
 
 permissions:
