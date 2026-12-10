@@ -338,8 +338,10 @@ def test_partial_exposure_matches_bfgs_and_hand_likelihood(link: str, penalizer:
             g[j] = (_obj(beta + step) - _obj(beta - step)) / (2.0 * eps)
         return g
 
-    res = minimize(_obj, x0=prior.copy(), jac=_grad, method="BFGS", options={"gtol": 1e-7})
-    assert res.success, f"BFGS failed: {res.message}"
+    res = minimize(
+        _obj, x0=prior.copy(), jac=_grad, method="L-BFGS-B", options={"ftol": 1e-15, "gtol": 1e-8}
+    )
+    assert res.success, f"L-BFGS-B failed: {res.message}"
 
     np.testing.assert_allclose(model.params_.to_numpy(), res.x, rtol=1e-7, atol=1e-7)
     ll_oracle = discrete_log_likelihood(y, X @ res.x, exp, ren, link=link)

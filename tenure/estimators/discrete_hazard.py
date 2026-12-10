@@ -336,6 +336,12 @@ def _solve_newton(
             slope = float(grad @ delta)
 
         # Armijo backtracking line search on the exact penalized NLL.
+        # Near the float64 optimum (where the true decrease |slope|/2 is smaller than a few ULPs
+        # of obj ~ O(n)), summation rounding can make cand_obj exceed obj by a few ULPs even when
+        # the full Newton step shrinks ||grad||_inf dramatically; accept such a step when
+        # cand_grad_norm < 0.5 * grad_norm (standard Newton quadratic-regime safeguard).
+        grad_norm = float(np.max(np.abs(grad)))
+        ulp_slack = 64.0 * np.finfo(float).eps * max(abs(obj), 1.0)
         step = 1.0
         accepted = False
         beta_new = beta
@@ -352,15 +358,25 @@ def _solve_newton(
                 penalizer=penalizer,
                 prior_center=prior_center,
             )
-            if np.isfinite(cand_obj) and cand_obj <= obj + 1e-4 * step * slope:
-                beta_new = cand
-                obj_new = cand_obj
-                accepted = True
-                break
+            if np.isfinite(cand_obj):
+                if cand_obj <= obj + 1e-4 * step * slope:
+                    beta_new = cand
+                    obj_new = cand_obj
+                    accepted = True
+                    break
+                if step == 1.0 and cand_obj <= obj + ulp_slack:
+                    u_c, _ = _score_and_weight(y, X @ cand, e_eff, link=link)
+                    g_c = -(X.T @ u_c) + penalizer * (cand - prior_center)
+                    if float(np.max(np.abs(g_c))) < 0.5 * grad_norm:
+                        beta_new = cand
+                        obj_new = cand_obj
+                        accepted = True
+                        break
             step *= 0.5
 
+        grad_tol_scaled = max(tol * max(n, 1), 1e-6)
         if not accepted:
-            if np.max(np.abs(grad)) <= max(tol * 1e3, 1e-6):
+            if grad_norm <= grad_tol_scaled:
                 converged = True
                 break
             raise TenureValidationError(
@@ -383,7 +399,7 @@ def _solve_newton(
             eta_chk = X @ beta
             u_chk, _ = _score_and_weight(y, eta_chk, e_eff, link=link)
             grad_chk = -(X.T @ u_chk) + penalizer * (beta - prior_center)
-            if float(np.max(np.abs(grad_chk))) <= max(tol * 100.0, 1e-7):
+            if float(np.max(np.abs(grad_chk))) <= grad_tol_scaled:
                 converged = True
                 break
 

@@ -485,10 +485,10 @@ def test_saturated_period_only_mle_on_aligned_full_periods_matches_delayed_entry
             _nll,
             x0=np.zeros(len(periods)),
             jac=_grad,
-            method="BFGS",
-            options={"gtol": 1e-8},
+            method="L-BFGS-B",
+            options={"ftol": 1e-15, "gtol": 1e-8},
         )
-        assert res.success, f"BFGS failed for {link}: {res.message}"
+        assert res.success, f"L-BFGS-B failed for {link}: {res.message}"
         h_hat = row_hazard(res.x, np.ones(len(periods)), np.zeros(len(periods)), link=link)
         s_discrete = np.cumprod(1.0 - h_hat)
         np.testing.assert_allclose(s_discrete, s_km, atol=1e-8)
