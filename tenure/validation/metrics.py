@@ -27,14 +27,15 @@ it installs.
 from __future__ import annotations
 
 import warnings
+from typing import Any
 
 import numpy as np
 import pandas as pd
-from lifelines import KaplanMeierFitter
 from lifelines.utils import concordance_index
 
-from tenure._frame import ID
+from tenure._frame import ID, ORIGIN, unit_factor
 from tenure.estimators.cox import predict_survival_aligned
+from tenure.estimators.discrete_hazard import DiscreteHazard
 from tenure.estimators.survival import SurvivalFunction
 from tenure.exceptions import TenureValidationError
 from tenure.outputs._common import as_survival
@@ -42,10 +43,96 @@ from tenure.validation.cv import _entry_aware_concordance, _strata_labels
 from tenure.validation.result import VAL002_HORIZON_SUPPORT, ValidationResult
 
 
-def _subject_risk(model, test_cohort, horizon) -> np.ndarray:
+def _discrete_conditional_survival_matrix(
+    model: DiscreteHazard,
+    test_cohort,
+    times: np.ndarray,
+    *,
+    future_schedule: Any = None,
+) -> tuple[np.ndarray, int]:
+    """Per-subject conditional survival on the eval clock for a fitted ``DiscreteHazard``.
+
+    Uses ONLY prediction-time information from ``test_cohort.table`` (as-of-cutoff covariates,
+    billing cycle, and original renewal anchor), holding cadence constant going forward unless
+    an explicit ``future_schedule`` is supplied. Never reads realized post-cutoff switches from
+    ``test_cohort.paths``.
+    """
+    model._require_fitted()
+    if model.design.time_unit != test_cohort.time_unit:
+        raise TenureValidationError(
+            f"time_unit mismatch: model was fitted in {model.design.time_unit!r} but test_cohort "
+            f"uses {test_cohort.time_unit!r}."
+        )
+    table = test_cohort.table
+    starts = table["eval_start"].to_numpy(dtype=float)
+    factor = unit_factor(test_cohort.time_unit)
+
+    # Recover time-invariant origin per subject (exact from paths if present, else cutoff - start).
+    prof = table.copy()
+    paths = getattr(test_cohort, "paths", None)
+    if (
+        isinstance(paths, pd.DataFrame)
+        and not paths.empty
+        and ID in paths.columns
+        and ORIGIN in paths.columns
+    ):
+        orig_map = paths.drop_duplicates(subset=[ID], keep="first").set_index(ID)[ORIGIN]
+        origins = prof[ID].map(orig_map)
+        if origins.isna().any():
+            fallback = (
+                test_cohort.prediction_time - pd.to_timedelta(starts * factor, unit="D")
+            ).round("ms")
+            origins = origins.fillna(pd.Series(fallback, index=prof.index))
+        prof[ORIGIN] = pd.to_datetime(origins)
+    else:
+        prof[ORIGIN] = (
+            test_cohort.prediction_time - pd.to_timedelta(starts * factor, unit="D")
+        ).round("ms")
+
+    labels = [f"__val_{i}" for i in range(len(prof))]
+    prof.index = pd.Index(labels)
+    sf = model.predict_survival(prof, future_schedule=future_schedule)
+
+    n, m = len(prof), len(times)
+    est = np.empty((n, m), dtype=float)
+    n_extrapolated = 0
+    for i, label in enumerate(labels):
+        curve = sf.curve(label)
+        s_start = float(curve.at(np.array([starts[i]]))[0][0])
+        q = starts[i] + times
+        s_q = np.asarray(curve.at(q)[0], dtype=float)
+        est[i, :] = np.clip(s_q / s_start, 0.0, 1.0) if s_start > 0.0 else 0.0
+        support = curve.effective_horizon(np.inf, 1)
+        n_extrapolated += int((q > support + 1e-9).sum())
+    return est, n_extrapolated
+
+
+def _subject_risk(model, test_cohort, horizon, *, future_schedule: Any = None) -> np.ndarray:
     """Per-subject risk (higher => churns sooner), dispatched by model type (A3)."""
     if isinstance(model, np.ndarray | list | pd.Series):
+        if future_schedule is not None:
+            raise TenureValidationError("future_schedule is only supported for DiscreteHazard.")
         return np.asarray(model, dtype=float)
+
+    if isinstance(model, DiscreteHazard):
+        if horizon is None:
+            raise TenureValidationError(
+                "concordance on DiscreteHazard needs horizon=... on the post-cutoff eval clock "
+                "(risk = 1 - S(eval_start + horizon) / S(eval_start)), because renewal timing "
+                "makes churn risk horizon-dependent across billing cycles."
+            )
+        h = float(horizon)
+        if not np.isfinite(h) or h <= 0.0:
+            raise TenureValidationError(
+                f"concordance horizon must be finite and > 0; got {horizon!r}."
+            )
+        est, _ = _discrete_conditional_survival_matrix(
+            model, test_cohort, np.array([h]), future_schedule=future_schedule
+        )
+        return 1.0 - est[:, 0]
+
+    if future_schedule is not None:
+        raise TenureValidationError("future_schedule is only supported for DiscreteHazard.")
 
     fitter = getattr(model, "fitter", None)
     design = getattr(model, "design", None)
@@ -68,24 +155,32 @@ def _subject_risk(model, test_cohort, horizon) -> np.ndarray:
         return np.full(test_cohort.n, 1.0 - s)
     raise TenureValidationError(
         "C-index for a grouped survival function needs a per-subject group mapping (not yet "
-        "supported); use a Cox model for covariate-specific risk."
+        "supported); use a Cox or DiscreteHazard model for covariate-specific risk."
     )
 
 
-def concordance(model, test_cohort, *, horizon: float | None = None) -> ValidationResult:
+def concordance(
+    model,
+    test_cohort,
+    *,
+    horizon: float | None = None,
+    future_schedule: Any = None,
+) -> ValidationResult:
     """Harrell's concordance index (C-index) of ``model`` on a held-out ``TestCohort`` (DV4-6).
 
-    ``model`` is a fitted Cox-family estimator, a ``SurvivalFunction`` / KaplanMeier (with a
-    ``horizon``), or a raw per-subject risk array. Higher risk should mean shorter survival; the
-    metric is computed on the cohort's eval clock (``eval_duration`` / ``eval_event``). 0.5 is
-    random, 1.0 is perfect concordance. Returns a ``ValidationResult``.
+    ``model`` is a fitted Cox-family estimator, a ``DiscreteHazard`` (requires ``horizon=...`` on
+    the post-cutoff eval clock because renewal timing makes risk horizon-dependent), a
+    ``SurvivalFunction`` / KaplanMeier (with a ``horizon``), or a raw per-subject risk array.
+    Higher risk should mean shorter survival; the metric is computed on the cohort's eval clock
+    (``eval_duration`` / ``eval_event``). 0.5 is random, 1.0 is perfect concordance. Returns a
+    ``ValidationResult``.
 
     A STRATIFIED Cox is scored with within-stratum pairs (the stratified C-index, pooled by pair
     count): its partial hazard carries no baseline, so ranking it across strata would assume the
-    shared baseline the model explicitly rejects. The per-stratum tie/censoring conventions match
-    lifelines exactly.
+    shared baseline the model explicitly rejects. ``DiscreteHazard`` produces calibrated absolute
+    conditional survival across cadences and renewal phases, so it is scored across all pairs.
     """
-    risk = _subject_risk(model, test_cohort, horizon)
+    risk = _subject_risk(model, test_cohort, horizon, future_schedule=future_schedule)
     table = test_cohort.table
     durations = table["eval_duration"].to_numpy(dtype=float)
     events = table["eval_event"].to_numpy(dtype=int)
@@ -204,8 +299,17 @@ def _condition_curve(curve, starts, times) -> tuple[np.ndarray, int]:
     return np.clip(est, 0.0, 1.0), n_extrapolated
 
 
-def _conditional_survival_matrix(model, test_cohort, times) -> tuple[np.ndarray, int]:
+def _conditional_survival_matrix(
+    model, test_cohort, times, *, future_schedule: Any = None
+) -> tuple[np.ndarray, int]:
     """(n_test, n_times) predicted survival on the eval clock, dispatched by model type (A3)."""
+    if isinstance(model, DiscreteHazard):
+        return _discrete_conditional_survival_matrix(
+            model, test_cohort, times, future_schedule=future_schedule
+        )
+    if future_schedule is not None:
+        raise TenureValidationError("future_schedule is only supported for DiscreteHazard.")
+
     starts = test_cohort.table["eval_start"].to_numpy(dtype=float)
     fitter = getattr(model, "fitter", None)
     design = getattr(model, "design", None)
@@ -234,9 +338,9 @@ def _conditional_survival_matrix(model, test_cohort, times) -> tuple[np.ndarray,
         return _condition_curve(survival.curve(survival.groups[0]), starts, times)
 
     raise TenureValidationError(
-        f"Brier/IBS support CoxPH and overall survival functions; got {type(model).__name__}. "
-        "Time-varying / grouped Brier needs the full pre-cutoff covariate path and is not yet "
-        "supported."
+        f"Brier/IBS support CoxPH, DiscreteHazard, and overall survival functions; got "
+        f"{type(model).__name__}. Time-varying / grouped Brier needs the full pre-cutoff "
+        "covariate path and is not yet supported."
     )
 
 
@@ -293,16 +397,48 @@ def _supported_times(times: np.ndarray, durations: np.ndarray) -> tuple[np.ndarr
     return valid, dropped
 
 
+def _censoring_km(durations: np.ndarray, events: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+    """Kaplan-Meier estimate of censoring survival G(t) under the event-before-censoring tie rule.
+
+    Standard survival convention: when a churn (event == 1) and a censoring (event == 0) occur at
+    the same time u, the churn happens strictly before the censoring (Kvamme & Borgan 2023, JMLR).
+    Therefore subjects churning at u have already exited before censoring at u and are NOT in the
+    censoring risk set at u: ``n_risk(u) = #{T_i >= u} - #{T_i == u, E_i == 1}``. When there are no
+    event/censoring ties, this equals ``KaplanMeierFitter().fit(durations, 1 - events)`` exactly.
+    """
+    censored = events == 0
+    if not censored.any():
+        return np.array([0.0]), np.array([1.0])
+    sorted_all = np.sort(durations)
+    times, d_c = np.unique(durations[censored], return_counts=True)
+    # At risk for censoring at u: survived past u (T > u) or censored at u (excludes events at u).
+    n_gt = len(durations) - np.searchsorted(sorted_all, times, side="right")
+    n_risk = n_gt + d_c
+    surv = np.cumprod(1.0 - d_c / n_risk)
+    return times, surv
+
+
 def _ipcw_brier_scores(durations, events, estimate, times) -> np.ndarray:
-    """Time-dependent IPCW Brier score at each ``times`` point (Graf et al. 1999)."""
+    """Time-dependent IPCW Brier score at each ``times`` point (Graf et al. 1999).
+
+    Uses the standard event-before-censoring tie convention (Kvamme & Borgan 2023):
+    - Censoring survival ``G`` excludes events tied at ``u`` from the censoring risk set at ``u``.
+    - Each uncensored event at ``T_i <= t`` is weighted by ``1 / G(T_i-)`` (the left-limit strictly
+      before ``T_i``, because the event precedes any censoring tied at ``T_i``).
+    - Each subject still at risk past ``t`` (``T_i > t``) is weighted by ``1 / G(t)`` (right-limit).
+    """
     durations = np.asarray(durations, dtype=float)
     events = np.asarray(events, dtype=int)
     n = len(durations)
-    g = KaplanMeierFitter().fit(durations, event_observed=(1 - events))  # KM of censoring
-    # lifelines predict() returns a Series for many times but a scalar for one -- normalize both.
-    g_dur = np.atleast_1d(np.asarray(g.predict(durations), dtype=float))  # G(T_i)
-    g_t = np.atleast_1d(np.asarray(g.predict(times), dtype=float))  # G(t_j)
-    w_event = np.where(g_dur > 0, 1.0 / np.where(g_dur > 0, g_dur, 1.0), 0.0)
+    g_times, g_surv = _censoring_km(durations, events)
+
+    # Left-continuous G(T_i-) for events (last jump strictly < T_i; 1.0 before the first jump).
+    idx_left = np.searchsorted(g_times, durations, side="left") - 1
+    g_dur_minus = np.where(idx_left >= 0, g_surv[np.clip(idx_left, 0, None)], 1.0)
+    # Right-continuous G(t_j) for survivors past t_j (last jump <= t_j; 1.0 before the first jump).
+    idx_right = np.searchsorted(g_times, times, side="right") - 1
+    g_t = np.where(idx_right >= 0, g_surv[np.clip(idx_right, 0, None)], 1.0)
+    w_event = np.where(g_dur_minus > 0, 1.0 / np.where(g_dur_minus > 0, g_dur_minus, 1.0), 0.0)
 
     scores = np.empty(len(times))
     for j, t in enumerate(times):
@@ -342,20 +478,22 @@ def _brier_metadata(model, test_cohort, times, *, n_extrapolated, support_warnin
     }
 
 
-def brier(model, test_cohort, times) -> ValidationResult:
+def brier(model, test_cohort, times, *, future_schedule: Any = None) -> ValidationResult:
     """Time-dependent IPCW Brier score of ``model`` on a held-out ``TestCohort`` at each time.
 
     Lower is better (0 = perfect). Predictions are conditional survival on the eval clock; censoring
-    is handled by inverse-probability-of-censoring weighting. ``times`` must be finite, > 0, and
-    strictly increasing; times beyond the cohort's follow-up are dropped (VAL002). Extrapolation
-    beyond the fitted model's tenure support is always recorded in the metadata
-    (``n_extrapolated`` / ``pct_extrapolated``); VAL002 is *warned* only when a material fraction
-    extrapolates. Returns a ``ValidationResult`` (``.table`` = [time, brier]).
+    is handled by inverse-probability-of-censoring weighting (event-before-censoring tie rule).
+    ``times`` must be finite, > 0, and strictly increasing; times beyond the cohort's follow-up are
+    dropped (VAL002). Extrapolation beyond the fitted model's tenure support is always recorded in
+    the metadata (``n_extrapolated`` / ``pct_extrapolated``); VAL002 is *warned* only when a
+    material fraction extrapolates. Returns a ``ValidationResult`` (``.table`` = [time, brier]).
     """
     times = _validate_times(times)
     durations, events = _eval_arrays(test_cohort)
     times, dropped = _supported_times(times, durations)
-    estimate, n_extrap = _conditional_survival_matrix(model, test_cohort, times)
+    estimate, n_extrap = _conditional_survival_matrix(
+        model, test_cohort, times, future_schedule=future_schedule
+    )
     pct_extrap = n_extrap / estimate.size if estimate.size else 0.0
     material = pct_extrap >= _EXTRAPOLATION_WARN_FRACTION
     if material:
@@ -370,7 +508,7 @@ def brier(model, test_cohort, times) -> ValidationResult:
     return ValidationResult(table=pd.DataFrame({"time": times, "brier": scores}), metadata=metadata)
 
 
-def integrated_brier(model, test_cohort, times) -> ValidationResult:
+def integrated_brier(model, test_cohort, times, *, future_schedule: Any = None) -> ValidationResult:
     """Integrated Brier Score (IBS): the Brier score averaged over ``times`` (trapezoidal).
 
     A single-number summary of calibration+discrimination over the horizon; lower is better.
@@ -384,7 +522,9 @@ def integrated_brier(model, test_cohort, times) -> ValidationResult:
     times, dropped = _supported_times(times, durations)
     if times.size < 2:
         raise TenureValidationError("fewer than 2 supported time points remain for the IBS.")
-    estimate, n_extrap = _conditional_survival_matrix(model, test_cohort, times)
+    estimate, n_extrap = _conditional_survival_matrix(
+        model, test_cohort, times, future_schedule=future_schedule
+    )
     pct_extrap = n_extrap / estimate.size if estimate.size else 0.0
     material = pct_extrap >= _EXTRAPOLATION_WARN_FRACTION
     if material:

@@ -379,4 +379,82 @@ def test_from_status_censors_exit_after_snapshot():
     )
     t = design.derive().set_index("id")
     assert t.loc[1, "exit_tenure"] == 24.0 and t.loc[1, "event"] == 0
+    assert t.loc[1, "status"] == "active"
     assert t.loc[2, "exit_tenure"] == 10.0 and t.loc[2, "event"] == 1
+    assert t.loc[2, "status"] == "churned"
+
+
+def test_cox_handles_same_day_churn_without_delayed_entry():
+    """Same-day churn (exit == 0) fits in CoxPH when delayed entry is not modeled, matching
+    lifelines on coefficients, baseline at t=0, survival, scoring, PH test, and holdout."""
+    from tenure.estimators.cox import _breslow_increments
+
+    rng = np.random.default_rng(7)
+    n = 100
+    dur = np.where(np.arange(n) < 12, 0, rng.integers(1, 60, n))
+    ev = np.where(np.arange(n) < 12, 1, (rng.random(n) < 0.7).astype(int))
+    df = pd.DataFrame(
+        {
+            "id": range(n),
+            "origin": BASE,
+            "churn": [_d(int(d)) if e else None for d, e in zip(dur, ev, strict=True)],
+            "x": rng.integers(0, 2, n),
+        }
+    )
+    design = StudyDesign.from_event_dates(
+        df,
+        id_col="id",
+        origin_col="origin",
+        churn_date_col="churn",
+        active_as_of=_d(100),
+        includes_pre_entry_churners=True,
+        attest_origin_correct=True,
+        covariate_cols=["x"],
+    )
+    tenure.audit(design, strictness="warn")
+    model = CoxPH().fit(design)
+
+    t = design.derive()
+    raw = CoxPHFitter().fit(
+        pd.DataFrame({"x": t["x"], "T": t["exit_tenure"], "E": t["event"]}), "T", "E"
+    )
+    np.testing.assert_allclose(model.fitter.params_.to_numpy(), raw.params_.to_numpy(), rtol=1e-10)
+    np.testing.assert_allclose(
+        model.fitter.baseline_cumulative_hazard_.to_numpy(),
+        raw.baseline_cumulative_hazard_.to_numpy(),
+        rtol=1e-10,
+    )
+    assert float(model.fitter.baseline_cumulative_hazard_.loc[0.0].iloc[0]) > 0.0
+
+    # _breslow_increments directly also counts entry == 0 subjects as at risk at t == 0.
+    hazard = np.exp(raw.predict_log_partial_hazard(t[["x"]]).to_numpy(float))
+    inc = _breslow_increments(
+        raw.baseline_hazard_.index.to_numpy(float),
+        t["entry_tenure"].to_numpy(float),
+        t["exit_tenure"].to_numpy(float),
+        t["event"].to_numpy(int),
+        hazard,
+    )
+    np.testing.assert_allclose(inc, raw.baseline_hazard_.iloc[:, 0].to_numpy(float), rtol=1e-10)
+
+    # Downstream scoring, PH diagnostics, and temporal_holdout all work cleanly.
+    scores = tenure.churn_risk_scores(model, horizon=10.0)
+    assert len(scores.table) == n
+    assert model.proportional_hazards_test(warn=False).table.shape[0] == 1
+
+    train, _test = temporal_holdout(design, cutoff=_d(30))
+    CoxPH().fit(train)
+
+
+def test_correct_baseline_preserves_lifelines_column_labels():
+    design = _delayed_entry_design()
+    model = CoxPH().fit(design)
+    assert list(model.fitter.baseline_hazard_.columns) == ["baseline hazard"]
+    assert list(model.fitter.baseline_cumulative_hazard_.columns) == ["baseline cumulative hazard"]
+    assert list(model.fitter.baseline_survival_.columns) == ["baseline survival"]
+
+    strat_design = _delayed_entry_design(strata_col=True, seed=2, n=120)
+    strat = CoxPH(strata=["plan"]).fit(strat_design)
+    assert list(strat.fitter.baseline_hazard_.columns) == ["a", "b"]
+    assert list(strat.fitter.baseline_cumulative_hazard_.columns) == ["a", "b"]
+    assert list(strat.fitter.baseline_survival_.columns) == ["a", "b"]

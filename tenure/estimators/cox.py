@@ -63,12 +63,16 @@ def _breslow_increments(
     delayed-entry KM, the log-rank test and lifelines' own CoxTimeVaryingFitter. Times with no
     event, or no one at risk, get 0.
     """
+    # Subjects observed from tenure 0 are at risk AT 0 (a same-day churn), while delayed-entry
+    # subjects join strictly after entry: mapping entry <= 0 to -inf makes entry < t <= exit hold
+    # at t == 0 without changing any t > 0 comparison.
+    at_risk_from = np.where(entry <= 0.0, -np.inf, entry)
     order_exit = np.argsort(exit_, kind="stable")
-    order_entry = np.argsort(entry, kind="stable")
+    order_entry = np.argsort(at_risk_from, kind="stable")
     cum_exit = np.concatenate([[0.0], np.cumsum(hazard[order_exit])])
     cum_entry = np.concatenate([[0.0], np.cumsum(hazard[order_entry])])
     sorted_exit = exit_[order_exit]
-    sorted_entry = entry[order_entry]
+    sorted_entry = at_risk_from[order_entry]
     total = cum_exit[-1]
     # sum over exit >= t  minus  sum over entry >= t  ==  sum over (entry < t <= exit)
     exit_ge = total - cum_exit[np.searchsorted(sorted_exit, times, side="left")]
@@ -102,7 +106,11 @@ def correct_baseline_for_entry(fitter, frame: pd.DataFrame) -> None:
     )
     # Read from OUR frame (row order known), not fitter.durations: a stratified lifelines fit
     # re-sorts its stored arrays by stratum.
-    entry = frame[_ENTRY].to_numpy(dtype=float)
+    entry = (
+        frame[_ENTRY].to_numpy(dtype=float)
+        if _ENTRY in frame.columns
+        else np.zeros(len(frame), dtype=float)
+    )
     exit_ = frame[_DURATION].to_numpy(dtype=float)
     event = frame[_EVENT].to_numpy(dtype=int)
     corrected = pd.DataFrame(0.0, index=base.index, columns=base.columns)
@@ -116,13 +124,17 @@ def correct_baseline_for_entry(fitter, frame: pd.DataFrame) -> None:
             )
     else:
         corrected.iloc[:, 0] = _breslow_increments(times, entry, exit_, event, hazard)
+    cum = corrected.cumsum()
+    cum.columns = fitter.baseline_cumulative_hazard_.columns
+    surv = np.exp(-cum)
+    surv.columns = fitter.baseline_survival_.columns
     # lifelines' CoxPHFitter is a facade whose __getattr__ forwards to the fitted inner model, and
     # prediction runs on that inner model -- so write there. Assigning on the facade would only
     # shadow the attribute for readers while predictions kept the uncorrected baseline.
     model = fitter.__dict__.get("_model", fitter)
     model.baseline_hazard_ = corrected
-    model.baseline_cumulative_hazard_ = model._compute_baseline_cumulative_hazard(corrected)
-    model.baseline_survival_ = model._compute_baseline_survival()
+    model.baseline_cumulative_hazard_ = cum
+    model.baseline_survival_ = surv
 
 
 def survival_at_step(fitter, encoded: pd.DataFrame, t: float, chunk: int = 2000) -> np.ndarray:
@@ -236,17 +248,21 @@ class CoxPH:
         frame = self._encode_with_strata(table) if self.strata else design.encode_covariates(table)
         frame[_DURATION] = table[EXIT].to_numpy(dtype=float)
         frame[_EVENT] = table[EVENT].to_numpy(dtype=int)
-        frame[_ENTRY] = table[ENTRY].to_numpy(dtype=float)
+        entry_vals = table[ENTRY].to_numpy(dtype=float)
+        has_entry = bool(design.entry_modeled or (entry_vals > 0.0).any())
+        if has_entry:
+            frame[_ENTRY] = entry_vals
 
         fitter = CoxPHFitter(alpha=self.alpha, penalizer=self.penalizer)
         fitter.fit(
             frame,
             duration_col=_DURATION,
             event_col=_EVENT,
-            entry_col=_ENTRY,
+            entry_col=_ENTRY if has_entry else None,
             strata=self.strata or None,
         )
-        correct_baseline_for_entry(fitter, frame)
+        if has_entry:
+            correct_baseline_for_entry(fitter, frame)
         self._fitter = fitter
         self._support = self._training_support(table)
         self._training_frame = frame
@@ -390,7 +406,7 @@ class CoxPH:
         exactly why stratifying is the remedy when this test flags it.
         """
         self._require_fitted()
-        frame = self._training_frame.drop(columns=[_ENTRY])
+        frame = self._training_frame.drop(columns=[_ENTRY], errors="ignore")
         fitter = CoxPHFitter(penalizer=self.penalizer)
         fitter.fit(frame, duration_col=_DURATION, event_col=_EVENT, strata=self.strata or None)
         result = proportional_hazard_test(fitter, frame, time_transform=time_transform)

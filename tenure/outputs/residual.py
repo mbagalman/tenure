@@ -32,6 +32,7 @@ from scipy.integrate import quad_vec
 from tenure._frame import EVENT, EXIT, ID, ORIGIN, to_tenure
 from tenure.audit.checks.tnr005_horizon_support import CHECK_ID as TNR005
 from tenure.estimators.cox import CoxPH, predict_survival_aligned
+from tenure.estimators.discrete_hazard import DiscreteHazard
 from tenure.estimators.hybrid import HybridGroupCurve
 from tenure.estimators.kaplan_meier import _group_labels
 from tenure.estimators.parametric import ParametricGroupCurve
@@ -43,11 +44,13 @@ from tenure.outputs._common import (
     as_survival,
     audit_verdict,
     period_length_in_units,
+    validate_billing_timing,
     validate_discount_rate,
     validate_horizon,
 )
 from tenure.outputs._margin import describe as describe_margin
 from tenure.outputs._margin import schedule_matrix
+from tenure.outputs._upfront import upfront_customer_value
 
 _RESIDUAL_COLUMNS = [
     "id",
@@ -101,6 +104,7 @@ def residual_ltv(
     min_at_risk: int = DEFAULT_MIN_AT_RISK,
     audit_report: Any = None,
     margin_clock: str = "tenure",
+    billing_timing: str = "prorated",
 ) -> ResidualLTV:
     """Remaining value of each current customer over the next ``horizon``, from where they are now.
 
@@ -143,10 +147,10 @@ def residual_ltv(
         horizon: Forward window from today, in the design's ``time_unit`` (e.g. 365 days).
         discount_rate: Per-period discount rate; period ``m`` from today is discounted by
             ``(1 + discount_rate) ** (-m)``. Default ``0.0``.
-        period: The margin's period -- ``"day"``, ``"week"``, or ``"month"`` -- reconciled
-            against the time unit (FR-BO-3).
+        period: The margin's period -- ``"day"``, ``"week"``, ``"month"``, ``"quarter"``,
+            ``"semiannual"``, or ``"year"`` -- reconciled against the time unit (FR-BO-3).
         by: Grouping column(s) mapping each customer to a curve of a grouped estimator. Not
-            needed for a single-curve estimator or a Cox model.
+            needed for a single-curve estimator, a Cox model, or a ``DiscreteHazard`` model.
         min_at_risk: Minimum at-risk count for a tenure to count as supported.
         audit_report: The design's ``AuditReport``, recorded as provenance in metadata.
         margin_clock: What a schedule's periods count. ``"tenure"`` (default): periods since
@@ -155,6 +159,11 @@ def residual_ltv(
             ``"forward"``: periods from today, for a planned price change --
             ``[11.99] * 6 + [13.99]`` is a rise in six months for everyone. The survival curve
             does not know about prices, so a price change's own effect on churn is not included.
+        billing_timing: ``"prorated"`` (default, continuous accrual / pro-rated refunds) or
+            ``"upfront"`` (non-refundable cycle-start payments tied to each customer's actual
+            renewal schedule; payments at ``r <= active_as_of`` are already collected and
+            excluded, future payments satisfy ``active_as_of < r < min(t0 + horizon, cap)``,
+            earned by post-jump ``S(r) / S(t0)`` and discounted fractionally from today).
 
     Returns:
         A :class:`ResidualLTV`. ``.table`` has one row per current customer: ``id``, ``group``
@@ -165,6 +174,7 @@ def residual_ltv(
         and the audit verdict.
     """
     requested = _validate_inputs(horizon, discount_rate, margin_clock)
+    billing_timing = validate_billing_timing(billing_timing)
     if isinstance(model, TimeVaryingCox):
         raise TenureValidationError(
             "residual_ltv does not support TimeVaryingCox: a customer's future value depends on "
@@ -173,16 +183,17 @@ def residual_ltv(
             "TimeVaryingCox.predict_survival(path) for an explicit hypothetical path."
         )
     is_cox = isinstance(model, CoxPH)
-    if is_cox:
+    is_discrete = isinstance(model, DiscreteHazard)
+    if is_cox or is_discrete:
         model._require_fitted()  # a clear "fit first" error, before any fitted state is read
     if design is None:
-        if not is_cox:
+        if not (is_cox or is_discrete):
             raise TenureValidationError(
                 "residual_ltv needs the design holding the customers to value; grouped "
                 "estimators do not keep it. Pass residual_ltv(estimator, design, ...)."
             )
         design = model.design
-    if is_cox and model.design.time_unit != design.time_unit:
+    if (is_cox or is_discrete) and model.design.time_unit != design.time_unit:
         raise TenureValidationError(
             f"time_unit mismatch: the model was fitted in {model.design.time_unit!r} but the "
             f"design's tenures are in {design.time_unit!r}. Fit and value on the same clock."
@@ -199,15 +210,34 @@ def residual_ltv(
     rows = table.loc[current]
     t0 = rows[EXIT].to_numpy(dtype=float)
     ids = rows[ID].to_numpy()
+    billing_info = _customer_billing_info(design, rows)
 
     if is_cox:
         time_unit = design.time_unit
         groups = np.full(len(t0), None, dtype=object)
         margins = schedule_matrix(period_margin, groups=None, ids=ids)
-        terms = _terms(requested, period, time_unit, discount_rate, margin_clock)
+        terms = _terms(requested, period, time_unit, discount_rate, margin_clock, billing_timing)
         value, eff = _cox_values(
-            model, design, np.flatnonzero(current), t0, margins, terms, min_at_risk
+            model,
+            design,
+            np.flatnonzero(current),
+            t0,
+            margins,
+            terms,
+            min_at_risk,
+            billing_info,
         )
+    elif is_discrete:
+        time_unit = design.time_unit
+        cyc_col = getattr(design, "billing_cycle_col", None)
+        if cyc_col is not None and cyc_col in rows.columns:
+            groups = rows[cyc_col].astype(str).to_numpy(dtype=object)
+            margins = schedule_matrix(period_margin, groups=groups, ids=ids)
+        else:
+            groups = np.full(len(t0), None, dtype=object)
+            margins = schedule_matrix(period_margin, groups=None, ids=ids)
+        terms = _terms(requested, period, time_unit, discount_rate, margin_clock, billing_timing)
+        value, eff = _discrete_values(model, rows, t0, margins, terms, min_at_risk, billing_info)
     else:
         survival = as_survival(model)
         time_unit = survival.time_unit
@@ -217,9 +247,13 @@ def residual_ltv(
                 f"are in {design.time_unit!r}. Fit and value on the same clock."
             )
         groups = _assign_groups(survival, rows, by)
+        if billing_timing == "upfront":
+            _guard_pooled_mixed_cadences(survival, groups, design, rows)
         margins = schedule_matrix(period_margin, groups=groups, ids=ids)
-        terms = _terms(requested, period, time_unit, discount_rate, margin_clock)
-        value, eff = _grouped_values(survival, groups, t0, margins, terms, min_at_risk)
+        terms = _terms(requested, period, time_unit, discount_rate, margin_clock, billing_timing)
+        value, eff = _grouped_values(
+            survival, groups, t0, margins, terms, min_at_risk, billing_info
+        )
 
     truncated = eff < requested - 1e-9
     unsupported = np.isnan(value)
@@ -245,6 +279,18 @@ def residual_ltv(
         "horizon": requested,
         "time_unit": time_unit,
         "period": period,
+        "billing_timing": billing_timing,
+        **(
+            {
+                "payment_schedule_source": (
+                    "calendar"
+                    if getattr(design, "billing_cycle_col", None) is not None
+                    else "nominal"
+                )
+            }
+            if billing_timing == "upfront"
+            else {}
+        ),
         "period_margin": describe_margin(period_margin),
         "margin_clock": margin_clock,
         "discount_rate": float(discount_rate),
@@ -261,12 +307,16 @@ def residual_ltv(
     return ResidualLTV(table=out, metadata=metadata)
 
 
-def _terms(requested, period, time_unit, discount_rate, margin_clock) -> _Terms:
+def _terms(
+    requested, period, time_unit, discount_rate, margin_clock, billing_timing="prorated"
+) -> _Terms:
     return _Terms(
         requested=requested,
         length=period_length_in_units(period, time_unit),
         discount=float(discount_rate),
         clock=margin_clock,
+        billing_timing=billing_timing,
+        time_unit=time_unit,
     )
 
 
@@ -342,6 +392,48 @@ class _Terms:
     length: float  # one margin period, in the time unit
     discount: float  # per-period rate, periods counted from today
     clock: str  # what a margin schedule's periods count: "tenure" or "forward"
+    billing_timing: str = "prorated"
+    time_unit: str = "day"
+
+
+def _customer_billing_info(design, rows: pd.DataFrame) -> tuple[list, list, list]:
+    """Per-customer ``(origins, anchors, cycle_months)`` for upfront residual valuation."""
+    n = len(rows)
+    cyc_col = getattr(design, "billing_cycle_col", None)
+    if cyc_col is None or cyc_col not in rows.columns:
+        return [None] * n, [None] * n, [None] * n
+    anchor_col = getattr(design, "cycle_anchor_col", None)
+    cycle_map = getattr(design, "cycle_months", None) or {}
+    origins = [pd.Timestamp(x) for x in pd.to_datetime(rows[ORIGIN]).tolist()]
+    if anchor_col is not None and anchor_col in rows.columns:
+        anchors = [pd.Timestamp(x) for x in pd.to_datetime(rows[anchor_col]).tolist()]
+    else:
+        anchors = list(origins)
+    c_months = [int(cycle_map[str(c)]) for c in rows[cyc_col].tolist()]
+    return origins, anchors, c_months
+
+
+def _guard_pooled_mixed_cadences(survival, groups, design, rows: pd.DataFrame) -> None:
+    """Refuse silent upfront residual LTV on a pooled curve mixing heterogeneous cadences."""
+    cyc_col = getattr(design, "billing_cycle_col", None)
+    for label in pd.unique(groups):
+        curve = survival.curve(label)
+        if curve.billing_cycle == "__mixed__":
+            raise TenureValidationError(
+                f"Cannot compute upfront residual_ltv on pooled group {label!r} containing "
+                "heterogeneous billing cycles. Fit separate curves per cadence (e.g. "
+                "KaplanMeier().fit(design, by='billing_cycle')) and pass by='billing_cycle', "
+                "or use DiscreteHazard."
+            )
+        if cyc_col is not None and cyc_col in rows.columns:
+            mask = groups == label
+            distinct = sorted(pd.unique(rows.loc[mask, cyc_col].astype(str)).tolist())
+            if len(distinct) > 1:
+                raise TenureValidationError(
+                    f"Cannot compute upfront residual_ltv: curve group {label!r} pools "
+                    f"heterogeneous billing cycles {distinct}. Fit separate curves per cadence "
+                    f"with by={cyc_col!r} or use DiscreteHazard."
+                )
 
 
 def _window_value(area_at, s_now, t0, cap, margins, terms: _Terms):
@@ -443,22 +535,91 @@ def _curve_area(curve: GroupCurve):
     return generic_area
 
 
-def _grouped_values(survival, groups, t0, margins, terms, min_at_risk):
+def _grouped_values(survival, groups, t0, margins, terms, min_at_risk, billing_info):
+    origins, anchors, c_months = billing_info
     value = np.full(len(t0), np.nan)
     eff = np.zeros(len(t0))
     for label in pd.unique(groups):
         mask = groups == label
+        idxs = np.flatnonzero(mask)
         curve = survival.curve(label)
         s_now = curve.at(t0[mask])[0]
         cap = curve.effective_horizon(np.inf, min_at_risk)
-        value[mask], eff[mask] = _window_value(
-            _curve_area(curve), s_now, t0[mask], cap, margins[mask], terms
-        )
+        if terms.billing_timing == "prorated":
+            value[mask], eff[mask] = _window_value(
+                _curve_area(curve), s_now, t0[mask], cap, margins[mask], terms
+            )
+        else:
+            for local_i, global_i in enumerate(idxs):
+                cm = c_months[global_i] if c_months[global_i] is not None else curve.cycle_months
+                v_i, e_i = upfront_customer_value(
+                    lambda x, c=curve: c.at(x)[0],
+                    s_now=float(s_now[local_i]),
+                    t0=float(t0[global_i]),
+                    cap=float(cap),
+                    requested=terms.requested,
+                    schedule=margins[global_i],
+                    margin_clock=terms.clock,
+                    period_len=terms.length,
+                    discount_rate=terms.discount,
+                    origin=origins[global_i],
+                    anchor=anchors[global_i],
+                    cycle_months=cm,
+                    time_unit=terms.time_unit,
+                )
+                value[global_i] = v_i
+                eff[global_i] = e_i
     return value, eff
 
 
-def _cox_values(model, design, positions, t0, margins, terms, min_at_risk):
+def _discrete_values(model, rows, t0, margins, terms, min_at_risk, billing_info):
+    """Per-customer curves from a fitted DiscreteHazard model (prorated or upfront)."""
+    origins, anchors, c_months = billing_info
+    prof = rows.copy()
+    cust_labels = [f"__cust_{i}" for i in range(len(prof))]
+    prof.index = pd.Index(cust_labels)
+    sf = model.predict_survival(prof)
+
+    value = np.full(len(t0), np.nan)
+    eff = np.zeros(len(t0))
+    for i, label in enumerate(cust_labels):
+        curve = sf.curve(label)
+        s_now = float(curve.at(np.array([t0[i]]))[0][0])
+        cap = curve.effective_horizon(np.inf, min_at_risk)
+        if terms.billing_timing == "prorated":
+            v_arr, e_arr = _window_value(
+                _curve_area(curve),
+                np.array([s_now]),
+                np.array([t0[i]]),
+                cap,
+                margins[[i]],
+                terms,
+            )
+            value[i] = float(v_arr[0])
+            eff[i] = float(e_arr[0])
+        else:
+            cm = c_months[i] if c_months[i] is not None else curve.cycle_months
+            value[i], eff[i] = upfront_customer_value(
+                lambda x, c=curve: c.at(x)[0],
+                s_now=s_now,
+                t0=float(t0[i]),
+                cap=float(cap),
+                requested=terms.requested,
+                schedule=margins[i],
+                margin_clock=terms.clock,
+                period_len=terms.length,
+                discount_rate=terms.discount,
+                origin=origins[i],
+                anchor=anchors[i],
+                cycle_months=cm,
+                time_unit=terms.time_unit,
+            )
+    return value, eff
+
+
+def _cox_values(model, design, positions, t0, margins, terms, min_at_risk, billing_info):
     """Per-customer curves from the Cox model, in chunks; same support cap as predict_survival."""
+    origins, anchors, c_months = billing_info
     risk_times, n_at_risk, last_event_time = model._support
     support = GroupCurve(
         times=np.array([0.0]),
@@ -483,18 +644,47 @@ def _cox_values(model, design, positions, t0, margins, terms, min_at_risk):
         if times[0] > 0.0:
             times = np.insert(times, 0, 0.0)
             surv = np.insert(surv, 0, 1.0, axis=1)
-        cumulative = np.concatenate(
-            [np.zeros((surv.shape[0], 1)), np.cumsum(surv[:, :-1] * np.diff(times), axis=1)],
-            axis=1,
-        )
-
-        def area(x, surv=surv, cumulative=cumulative, times=times):
-            j = np.clip(np.searchsorted(times, x, side="right") - 1, 0, None)
-            base = np.take_along_axis(cumulative, j, axis=1)
-            return base + np.take_along_axis(surv, j, axis=1) * (x - times[j])
 
         t_chunk = t0[chunk]
         j_now = np.clip(np.searchsorted(times, t_chunk, side="right") - 1, 0, None)
         s_now = surv[np.arange(len(t_chunk)), j_now]
-        value[chunk], eff[chunk] = _window_value(area, s_now, t_chunk, cap, margins[chunk], terms)
+
+        if terms.billing_timing == "prorated":
+            cumulative = np.concatenate(
+                [np.zeros((surv.shape[0], 1)), np.cumsum(surv[:, :-1] * np.diff(times), axis=1)],
+                axis=1,
+            )
+
+            def area(x, surv=surv, cumulative=cumulative, times=times):
+                j = np.clip(np.searchsorted(times, x, side="right") - 1, 0, None)
+                base = np.take_along_axis(cumulative, j, axis=1)
+                return base + np.take_along_axis(surv, j, axis=1) * (x - times[j])
+
+            value[chunk], eff[chunk] = _window_value(
+                area, s_now, t_chunk, cap, margins[chunk], terms
+            )
+        else:
+            for local_i in range(len(t_chunk)):
+                global_i = start + local_i
+                s_row = surv[local_i]
+
+                def _step_lookup(x, sr=s_row, tm=times):
+                    idx = np.clip(np.searchsorted(tm, x, side="right") - 1, 0, len(tm) - 1)
+                    return sr[idx]
+
+                value[global_i], eff[global_i] = upfront_customer_value(
+                    _step_lookup,
+                    s_now=float(s_now[local_i]),
+                    t0=float(t_chunk[local_i]),
+                    cap=float(cap),
+                    requested=terms.requested,
+                    schedule=margins[global_i],
+                    margin_clock=terms.clock,
+                    period_len=terms.length,
+                    discount_rate=terms.discount,
+                    origin=origins[global_i],
+                    anchor=anchors[global_i],
+                    cycle_months=c_months[global_i],
+                    time_unit=terms.time_unit,
+                )
     return value, eff

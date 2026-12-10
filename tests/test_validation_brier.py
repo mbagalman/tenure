@@ -41,10 +41,29 @@ def test_ipcw_brier_with_censoring_hand_computed():
     estimate = np.array([[0.9], [0.8], [0.5], [0.3]])
     times = np.array([2.5])
     bs = _ipcw_brier_scores(durations, events, estimate, times)
-    # dead-by-2.5: subj0 (weight 1/G(1)=1). at-risk: subj2, subj3 (weight 1/G(2.5)=1.5).
+    # dead-by-2.5: subj0 (weight 1/G(1-)=1). at-risk: subj2, subj3 (weight 1/G(2.5)=1.5).
     # censored subj1 contributes 0.
     expected = (0.9**2 * 1 + ((1 - 0.5) ** 2 + (1 - 0.3) ** 2) * 1.5) / 4
     assert np.isclose(bs[0], expected)
+
+
+def test_ipcw_brier_event_tied_with_censoring_uses_event_before_censoring():
+    # Event-before-censoring tie convention (Kvamme & Borgan 2023, JMLR p. 7):
+    # subj0 churns at t=1, subj1 censored at t=1, subj2 followed to t=2.
+    # At t=1: G(1-) = 1.0 (event precedes censoring); censoring risk set excludes subj0 so
+    # G(1) = 1 - 1/2 = 0.5. Weights sum to 1/1.0 + 1/0.5 = 3 == n.
+    durations = np.array([1.0, 1.0, 2.0])
+    events = np.array([1, 0, 0])
+    times = np.array([1.0])
+    # All S(1) = 1.0 -> only subj0 contributes (1^2 / G(1-)) / 3 = 1/3 (NOT 0.50).
+    bs_one = _ipcw_brier_scores(durations, events, np.ones((3, 1)), times)[0]
+    assert np.isclose(bs_one, 1.0 / 3.0)
+    # Constant S(1) = 0.5 -> (0.25 / 1.0 + 0.25 / 0.5) / 3 = 0.25 exactly (weights sum to n).
+    bs_half = _ipcw_brier_scores(durations, events, np.full((3, 1), 0.5), times)[0]
+    assert np.isclose(bs_half, 0.25)
+    # Perfect predictions at t=1 -> 0.0.
+    bs_perf = _ipcw_brier_scores(durations, events, np.array([[0.0], [0.5], [1.0]]), times)[0]
+    assert np.isclose(bs_perf, 0.0)
 
 
 # --- conditional prediction + end-to-end ------------------------------------------------------

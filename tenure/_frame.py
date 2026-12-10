@@ -26,6 +26,7 @@ ENTRY = "entry_tenure"
 EXIT = "exit_tenure"
 EVENT = "event"
 STATUS = "status"
+CYCLE_ANCHOR = "cycle_anchor"
 CANONICAL_COLUMNS = [ID, ORIGIN, ENTRY, EXIT, EVENT, STATUS]
 
 _UNIT_DAYS = {"day": 1.0, "week": 7.0, "month": 30.4375}

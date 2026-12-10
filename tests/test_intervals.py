@@ -105,6 +105,24 @@ def test_invalid_event_value_raises():
         _build(df)
 
 
+@pytest.mark.parametrize("bad", [0.9, 1.9, -0.5, float("nan"), "1"])
+def test_fractional_or_non_binary_event_value_raises(bad):
+    # Raw values must be validated BEFORE int conversion so 0.9 / 1.9 cannot silently truncate.
+    df = _interval_df()
+    df["event"] = df["event"].astype(object)
+    df.loc[2, "event"] = bad
+    with pytest.raises(TenureValidationError):
+        _build(df)
+
+
+def test_exact_float_and_bool_event_values_accepted():
+    df = _interval_df()
+    df["event"] = df["event"].astype(float)
+    assert _build(df).canonical["event"].tolist() == [0, 1, 0, 0, 0]
+    df["event"] = df["event"].astype(bool)
+    assert _build(df).canonical["event"].tolist() == [0, 1, 0, 0, 0]
+
+
 def test_single_spell_design_is_not_flagged_interval():
     df = tenure.load_svod_demo(with_left_truncation=False, seed=0)
     design = tenure.StudyDesign.from_event_dates(

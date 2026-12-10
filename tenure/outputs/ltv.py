@@ -19,10 +19,12 @@ from tenure.outputs._common import (
     DEFAULT_MIN_AT_RISK,
     as_survival,
     period_length_in_units,
+    validate_billing_timing,
     validate_discount_rate,
     validate_horizon,
 )
 from tenure.outputs._margin import schedules_by_group
+from tenure.outputs._upfront import upfront_cohort_ltv
 
 _LTV_COLUMNS = ["group", "requested_horizon", "effective_horizon", "ltv", "period", "truncated"]
 
@@ -35,13 +37,21 @@ def survival_weighted_ltv(
     discount_rate: float = 0.0,
     period: str = "month",
     min_at_risk: int = DEFAULT_MIN_AT_RISK,
+    billing_timing: str = "prorated",
+    payment_schedule: str | Sequence[float] | Mapping[str, Any] | None = None,
 ) -> pd.DataFrame:
     """Survival-weighted LTV in margin units per group, truncated at the supported horizon.
 
-    Each period's contribution margin is weighted by the probability the subject is still
-    subscribed during that period (the exact Kaplan-Meier integral over the period, not the
-    endpoint). The horizon is split into periods of the margin's length; with a flat margin and no
-    discounting the result reduces exactly to ``(period_margin / period_length) * RMST(H_eff)``.
+    Supports two revenue-recognition conventions via ``billing_timing``:
+
+    - ``"prorated"`` (default): continuous/pro-rated accrual -- each period's contribution margin
+      is weighted by the average survival over the period (exact integral / width). With a flat
+      margin and no discounting this reduces to ``(period_margin / period_length) * RMST(H_eff)``.
+    - ``"upfront"``: non-refundable cycle-start payment recognition -- each scheduled payment at
+      ``0 <= r < effective_horizon`` is earned by right-continuous post-jump survival ``S(r)`` and
+      discounted by fractional elapsed periods ``(1 + discount_rate) ** (-r / period_length)``.
+      Refuses silent valuation on a pooled curve mixing heterogeneous cadences; value each
+      cadence/schedule profile before aggregating.
 
     Margins can change with tenure (intro pricing) or differ by group (plan prices) -- see
     ``period_margin``. The survival curve does not know about prices: if a price change would
@@ -57,8 +67,7 @@ def survival_weighted_ltv(
 
     Args:
         estimator: Any fitted estimator exposing the survival-function interface (KaplanMeier,
-            a CoxPH profile curve, a TimeVaryingCox path curve, ...). LTV consumes the survival
-            abstraction, never estimator internals, so all of these are interchangeable here.
+            a CoxPH profile curve, a DiscreteHazard profile curve, a TimeVaryingCox path curve).
         period_margin: Contribution margin earned per ``period`` a subject is retained, in your
             currency. A number applies to every period. A sequence is a schedule by period of
             tenure: element ``m`` is the margin in the ``m``-th period after signup, and the last
@@ -67,11 +76,21 @@ def survival_weighted_ltv(
             must cover every group.
         horizon: LTV horizon, in the curve's ``time_unit`` (e.g. days).
         discount_rate: Optional per-period discount rate for NPV. Period ``m`` is discounted by
-            ``(1 + discount_rate) ** (-m)``. Default ``0.0`` (no discounting).
-        period: The margin's period -- ``"day"``, ``"week"``, or ``"month"`` -- reconciled
-            against the curve's time unit. Default ``"month"``.
+            ``(1 + discount_rate) ** (-m)`` (or fractional ``-r / period_length`` under upfront
+            timing). Default ``0.0`` (no discounting).
+        period: The margin's period -- ``"day"``, ``"week"``, ``"month"``, ``"quarter"``,
+            ``"semiannual"``, or ``"year"`` -- reconciled against the curve's time unit.
+            Default ``"month"``.
         min_at_risk: Minimum at-risk count for a horizon to count as supported; drives the
             effective-horizon truncation.
+        billing_timing: ``"prorated"`` (default, continuous accrual / pro-rated refunds) or
+            ``"upfront"`` (non-refundable cycle-start payments tied to the renewal schedule).
+        payment_schedule: Optional explicit upfront payment schedule when
+            ``billing_timing="upfront"`` -- a cadence name (``"monthly"``, ``"quarterly"``,
+            ``"semiannual"``, ``"annual"``), an ascending sequence of payment tenures, or a
+            mapping ``{group: cadence_or_times}``. When omitted, inferred from each curve's
+            billing-schedule metadata (e.g. from ``DiscreteHazard.predict_survival`` or
+            cadence-grouped ``KaplanMeier``), falling back to ``period``.
 
     Returns:
         A tidy DataFrame with one row per group and columns ``group``, ``requested_horizon``,
@@ -80,6 +99,7 @@ def survival_weighted_ltv(
     survival = as_survival(estimator)
     requested = validate_horizon(horizon)
     discount_rate = validate_discount_rate(discount_rate)
+    billing_timing = validate_billing_timing(billing_timing)
     length = period_length_in_units(period, survival.time_unit)
     schedules = schedules_by_group(period_margin, survival.groups)
     rows = []
@@ -87,16 +107,28 @@ def survival_weighted_ltv(
         curve = survival.curve(group)
         schedule = schedules[group]
         h_eff = curve.effective_horizon(requested, min_at_risk)
-        n_periods = int(math.ceil(h_eff / length)) if h_eff > 0 else 0
-        ltv = 0.0
-        for m in range(n_periods):
-            t0 = m * length
-            t1 = min((m + 1) * length, h_eff)
-            if t1 <= t0:
-                continue
-            avg_survival = curve.integral(t0, t1) / (t1 - t0)
-            margin = schedule[min(m, len(schedule) - 1)]
-            ltv += margin * avg_survival * (1.0 + discount_rate) ** (-m) * (t1 - t0) / length
+        if billing_timing == "upfront":
+            ltv = upfront_cohort_ltv(
+                curve,
+                group=group,
+                h_eff=h_eff,
+                schedule=schedule,
+                period_len=length,
+                discount_rate=discount_rate,
+                time_unit=survival.time_unit,
+                payment_schedule=payment_schedule,
+            )
+        else:
+            n_periods = int(math.ceil(h_eff / length)) if h_eff > 0 else 0
+            ltv = 0.0
+            for m in range(n_periods):
+                t0 = m * length
+                t1 = min((m + 1) * length, h_eff)
+                if t1 <= t0:
+                    continue
+                avg_survival = curve.integral(t0, t1) / (t1 - t0)
+                margin = schedule[min(m, len(schedule) - 1)]
+                ltv += margin * avg_survival * (1.0 + discount_rate) ** (-m) * (t1 - t0) / length
         rows.append(
             {
                 "group": group,

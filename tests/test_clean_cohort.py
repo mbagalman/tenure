@@ -23,4 +23,4 @@ def test_clean_cohort_passes_every_check():
     assert all(r.status is Status.PASS for r in report.results)
     # The applicable registered checks actually ran (TNR003 is N/A for the event-date schema).
     fired = {r.check_id for r in report.results}
-    assert {"TNR001", "TNR002", "TNR004", "TNR006"}.issubset(fired)
+    assert {"TNR001", "TNR002", "TNR004", "TNR006", "TNR007"}.issubset(fired)

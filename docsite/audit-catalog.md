@@ -44,6 +44,7 @@ not to answer it.
 | **TNR004** | Covariate levels that only appear late in tenure | Whether a late attribute was fixed at signup (`attest_invariant_covariates`) |
 | **TNR005** | Last event time and at-risk counts behind each horizon | Nothing -- fully data-driven |
 | **TNR006** | A stretch with no recorded churn while churn was expected | Nothing to run it; when it fires, the explanation (when recording really began) |
+| **TNR007** | Churn clustering on renewal multiples vs. observed renewal opportunities (accounting for censoring, delayed entry, and date heaping) | Optional `billing_cycle_col` (and `cycle_anchor_col` when renewal phase differs from origin) to check declared schedule alignment |
 
 ### "Not evaluated" is not "pass"
 
@@ -185,6 +186,32 @@ contradicts the declaration (or, on a calendar rebuilt from one snapshot, that t
 neither confirm nor contradict it), and it stays on the record (and on charts) if you proceed.
 With fewer than 10 recorded churns there is nothing to test, and TNR006 reports **not
 evaluated**.
+
+### TNR007 -- Billing-cycle clustering & renewal alignment
+
+**What it catches.** Fixed-cycle subscriptions (monthly, quarterly, semiannual, annual) produce
+sharp renewal-boundary churn spikes alongside lower off-cycle churn. TNR007 is **exposure-aware**
+and **warn-only** (never blocks): it compares observed boundary churn against exact
+exposure-weighted expectations over observed `(entry, exit]` calendar intervals (honoring delayed
+entry and right censoring) and guards against calendar day-of-month date heaping (such as a CRM
+rounding every churn date to the 1st of the month).
+
+- **When `billing_cycle_col` is absent:** warns if churn clusters strongly on periodic monthly
+  renewal multiples above smooth continuous expectation, suggesting `billing_cycle_col` +
+  `DiscreteHazard` (and `billing_timing="upfront"` when cycles are billed non-refundably upfront).
+- **When `billing_cycle_col` is present:** reports the observed renewal-boundary vs. off-cycle
+  split across observed renewal opportunities, and warns if churns pile up at a systematic non-zero
+  day shift away from the declared renewal dates (Bonferroni-corrected across candidate shifts of
+  4–11 days before/after renewal, catching e.g. a 7-day dunning/grace lag or an offset
+  `cycle_anchor_col`).
+- **When schedule alignment cannot be tested** (fewer than 20 churns, fewer than 15 observed
+  renewal opportunities, a single-snapshot exit calendar, or severe calendar day-of-month heaping):
+  reports **not evaluated** rather than silently passing or crying wolf.
+
+**How to clear it.** Declare `billing_cycle_col` (and `cycle_anchor_col` if renewal phase differs
+from signup origin) on `StudyDesign`; if churn timestamps include a billing/dunning retry lag, pass
+`renewal_tolerance` on `DiscreteHazard` or align `cycle_anchor_col`. Smooth continuous-churn
+cohorts pass cleanly.
 
 ## Related guards
 

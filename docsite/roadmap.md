@@ -18,7 +18,7 @@ decides the 1.0 surface.
 | v0.3 | Time-varying data | Interval (start-stop) designs, time-varying Cox, immortal-time prevention, landmarking |
 | v0.4 | Validation | Out-of-time holdout, C-index, IPCW Brier / IBS, calibration |
 | v0.5 | Adoption | Left-truncation-aware log-rank, parametric survival, stratified Cox, hybrid curves, panel-aware cross-validation |
-| v0.9 | 1.0 candidate | API freeze review and stability policy, vectorized log-rank, example gallery, PyPI release; 0.9.1 adds per-customer residual LTV and fixes stratified Cox predictions; 0.9.2 adds margin schedules, the resubscriber walkthrough, and "not evaluated" audit results; 0.9.3 adds window-cut detection (TNR006) and fixes Cox prediction on new designs; 0.9.4 fixes Cox survival under delayed entry and six smaller review findings |
+| v0.9 | 1.0 candidate | API freeze review and stability policy, vectorized log-rank, example gallery, PyPI release; 0.9.1 adds per-customer residual LTV and fixes stratified Cox predictions; 0.9.2 adds margin schedules, the resubscriber walkthrough, and "not evaluated" audit results; 0.9.3 adds window-cut detection (TNR006) and fixes Cox prediction on new designs; 0.9.4 fixes Cox survival under delayed entry and six smaller review findings; 0.9.5 adds discrete billing-cycle models (`DiscreteHazard`, upfront vs. pro-rated LTV, `TNR007`, gallery walkthrough) and seven public-benchmark hardening fixes |
 
 The [changelog](changelog.md) has the detail for each release.
 
@@ -74,6 +74,35 @@ The [Scope](scope.md#which-tool-for-which-problem) page now places Tenure next t
 scikit-survival, and the customer-lifetime-value libraries (PyMC-Marketing; lifetimes, now
 archived), with a note on when PyMC-Marketing's subscription model is the better fit.
 
+### Discrete billing-cycle models (with off-cycle churn and upfront vs. pro-rated LTV) -- built for pre-1.0 beta
+
+Real subscriptions often bill on fixed, mixed cycles -- monthly, quarterly, semiannual, and
+annual -- where churn concentrates on renewal dates, accounts occasionally switch cycles or plans
+mid-life, and some accounts cancel off-cycle (for example, calling support mid-cycle with a
+pro-rated refund).
+
+The discrete-billing stack is now implemented and ready for real-data pilot testing before 1.0
+freezes:
+
+- **Billing-cycle and renewal-anchor metadata** (`billing_cycle_col` + optional `cycle_anchor_col`
+  for delayed entrants or re-anchored accounts) on compact single-spell and interval designs using
+  real calendar-date renewal rules (month-end clamping, leap days, and one Canonical
+  Renewal-Timestamp Rule -- no pre-expanding to one row per month).
+- **`DiscreteHazard`**, a pure `numpy`/`scipy` discrete-time hazard estimator (`"cloglog"` and
+  `"logit"`) separating point-in-time renewal opportunities from partial-exposure off-cycle
+  intervals, feeding `SurvivalFunction`, LTV, `churn_risk_scores` (with explicit
+  `horizon_clock="tenure" | "forward"`), and out-of-time validation (`concordance`, `brier`,
+  `integrated_brier`, `calibration`) using prediction-time-only cadence information.
+- **Payment-schedule-tied upfront vs. pro-rated LTV and `residual_ltv`**
+  (`billing_timing="prorated" | "upfront"`), valuing each cadence/schedule profile before
+  aggregating (rejecting pooled mixed-cadence curves), excluding already-collected current-cycle
+  payments in `residual_ltv`, and discounting fractional time to renewal.
+- **Exposure-aware billing-cycle audit check (`TNR007`)** comparing churn against observed renewal
+  opportunities (reporting `not evaluated` when schedule alignment cannot be tested or dates are
+  heaped), plus the CI-executed gallery walkthrough
+  [Mixed billing cycles & upfront LTV](gallery/billing-cycles.md). Real-world billing pilot
+  feedback (T-07) and a real-data proof page (T-04) remain open gates before freezing 1.0.
+
 ### Smaller items
 
 - Uniform `to_markdown` / `to_csv` on every report object.
@@ -87,17 +116,23 @@ archived), with a note on when PyMC-Marketing's subscription model is the better
 ## What makes it 1.0
 
 1.0 ships when the items above that touch the API (remaining value, margin schedules, how
-repeat subscriptions enter a design) have landed, and the library has been used on real
-subscription data outside its author's hands without turning up a reason to reshape the
-surface. From 1.0 the [stability policy](stability.md) is binding.
+repeat subscriptions enter a design, and discrete billing-cycle models) have landed, and the
+library has been used on real subscription data outside its author's hands without turning up a
+reason to reshape the surface. From 1.0 the [stability policy](stability.md) is binding.
 
 ## After 1.0
 
-Broader survival-analysis coverage, roughly in this order of likelihood: competing risks
-(cause-specific hazards, cumulative incidence), discrete-time hazard models for billing-cycle
-churn, recurrent-event and multi-state models, production scoring and model persistence, polars
-support, exportable HTML/PDF reports and a visual theme system, interactive plots. See
-[Scope](scope.md) for where the boundary sits today.
+Broader survival-analysis coverage, roughly in this order of likelihood:
+
+- **Competing risks** -- cause-specific hazards and Fine-Gray / cumulative incidence (CIF), for
+  separating distinct exit causes such as voluntary cancellation vs. involuntary payment-failure
+  churn (and plan upgrades/pauses).
+- **Recurrent-event and multi-state models** -- formal repeat-event estimators (Andersen-Gill,
+  PWP) for resubscribers / win-backs, and multi-state transitions (`active -> paused -> churned`).
+- **Platform & reporting** -- production scoring and model persistence, polars support,
+  exportable HTML/PDF reports and a visual theme system, interactive plots.
+
+See [Scope](scope.md) for where the boundary sits today.
 
 ## Not planned
 

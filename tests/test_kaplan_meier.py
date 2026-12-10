@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import numpy as np
+import pandas as pd
 import pytest
 from lifelines import KaplanMeierFitter
 
@@ -120,3 +121,30 @@ def test_km_not_fitted_raises():
 def test_km_bad_by_column_raises():
     with pytest.raises(tenure.TenureValidationError):
         tenure.KaplanMeier().fit(_design(seed=0), by="nonexistent")
+
+
+def test_km_early_delayed_entry_collapse_raises_validation_error():
+    # Classic Channing-House-style trap: a single subject enters early and churns while risk set
+    # size == 1 (before anyone else enters), collapsing delayed-entry KM to S(t) == 0.
+    base = pd.Timestamp("2020-01-01")
+    d = lambda days: base + pd.to_timedelta(days, unit="D")  # noqa: E731
+    df = pd.DataFrame(
+        {
+            "id": [1, 2, 3, 4],
+            "origin": [base] * 4,
+            "entry": [d(x) for x in (10, 50, 55, 60)],
+            "churn": [d(20), pd.NaT, d(90), pd.NaT],
+            "grp": ["thin"] * 4,
+        }
+    )
+    design = tenure.StudyDesign.from_event_dates(
+        df,
+        id_col="id",
+        origin_col="origin",
+        churn_date_col="churn",
+        entry_col="entry",
+        active_as_of=d(120),
+        group_cols=["grp"],
+    )
+    with pytest.raises(tenure.TenureValidationError, match="group 'thin'.*risk set collapsed"):
+        tenure.KaplanMeier().fit(design, by="grp")

@@ -196,3 +196,19 @@ def test_unknown_distribution_raises():
 def test_not_fitted_raises():
     with pytest.raises(RuntimeError, match="not fitted"):
         _ = ParametricSurvival("weibull").survival_
+
+
+def test_zero_tenure_rows_raise_clear_validation_error():
+    # Snapshot-day signups (censored at 0) and same-day churns (event at 0) have exit_tenure == 0,
+    # where continuous parametric distributions are undefined.
+    df = _df(n=40, seed=1)
+    snap = pd.Timestamp("2026-05-31")
+    df.loc[0, "start"] = snap
+    df.loc[0, "churn"] = pd.NaT  # censored at tenure 0
+    df.loc[1, "churn"] = df.loc[1, "start"]  # same-day churn
+    design = _design(df)
+    with pytest.raises(
+        TenureValidationError,
+        match="2 row\\(s\\) have exit_tenure == 0.*1 censored at tenure 0.*1 same-day churn",
+    ):
+        ParametricSurvival("weibull").fit(design)

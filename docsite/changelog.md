@@ -5,9 +5,82 @@ All notable changes to Tenure are recorded here. The format is based on
 [Semantic Versioning](https://semver.org/); the [API stability policy](stability.md) takes
 effect at v1.0.0.
 
-Audit check IDs (TNR001-TNR006, VAL001-VAL003) are a stable public contract across all releases.
+Audit check IDs (TNR001-TNR007, VAL001-VAL003) are a stable public contract across all releases.
 
 ## [Unreleased]
+
+## [0.9.5] -- 2026-12-10
+
+Discrete billing-cycle models beta (T-18 through T-24) plus seven hardening fixes from public-dataset
+validation (T-17). **Audits now include `TNR007` (warn-only)**; **see the re-run advisory under
+Fixed** if you used `from_status` with post-snapshot `"exclude"` rows, or IPCW Brier/IBS on
+datasets with churns tied with censoring times.
+
+### Added
+
+- **Billing-cycle and renewal-anchor metadata on `StudyDesign` (T-18).** Optional
+  `billing_cycle_col` (`monthly`, `quarterly`, `semiannual`, `annual`, or custom `cycle_lengths`)
+  and optional explicit `cycle_anchor_col` (for delayed entrants or same-cadence re-anchors) on
+  `from_event_dates`, `from_status`, and `from_intervals`. Uses real calendar-date renewal
+  arithmetic (month-end clamping and leap days) and propagates cycle and anchor metadata through
+  `temporal_holdout`, `landmark`, and `panel_folds`.
+- **`DiscreteHazard` estimator (T-19, T-20).** Pure `numpy`/`scipy` Newton-IRLS discrete-time
+  hazard model (`link="cloglog"` or `"logit"`, zero new dependencies) expanding compact
+  `StudyDesign` inputs internally into point-in-time renewal opportunities
+  (`is_renewal_period=1`) and partial-exposure off-cycle intervals (`is_renewal_period=0`, exact
+  interval-splitting invariance under both links). Enforces explicit rank-deficiency, separation,
+  and unsupported-cadence-renewal guards (raising clearly when `penalizer=0` or stabilizing under
+  L2 ridge when `penalizer > 0`). Exposes `.summary`, `.predict_hazard()`, `.profile_grid()`,
+  and `.predict_survival(..., future_schedule=...) -> SurvivalFunction` with per-cadence
+  `support_end` honoring TNR005.
+- **Payment-schedule-tied upfront vs. pro-rated LTV & `residual_ltv` (T-21).** Additive
+  `billing_timing="prorated" | "upfront"` on `survival_weighted_ltv`, `residual_ltv`, and
+  `summarize`, plus `"quarter"`, `"semiannual"`, and `"year"` margin periods and first-class
+  `DiscreteHazard` support in `residual_ltv`. `"prorated"` (default) is bit-identical to prior
+  releases. `"upfront"` ties cash flows to each profile/customer's actual payment schedule
+  (refusing pooled mixed-cadence curves), uses post-jump right-continuous `S(r)`, excludes
+  already-collected `r <= active_as_of` in `residual_ltv`, applies `r < horizon`, discounts
+  fractional time to renewal, and records `payment_schedule_source` in report metadata.
+- **TNR007 -- billing-cycle clustering & renewal alignment (T-22).** Registered, warn-only,
+  exposure-aware audit check comparing boundary churn against exact observed exposure and renewal
+  opportunities (guarding against censoring, delayed entry, single-snapshot calendars, and CRM
+  day-of-month date heaping). Warns on undeclared periodic renewal clustering or declared
+  systematic schedule shifts (Bonferroni-corrected across 4--11 day shifts), reports
+  `NOT_EVALUATED` when schedule alignment cannot be tested, and preserves the clean-cohort
+  invariant on smooth continuous churn.
+- **Scoring and out-of-time validation for `DiscreteHazard` (T-23).** Wired `DiscreteHazard` into
+  `churn_risk_scores` (adding explicit `horizon_clock="tenure" | "forward"` and opt-in
+  `future_schedule`, with terminal-row dedup parity for both `DiscreteHazard` and `CoxPH` on
+  interval designs), `concordance` (explicit eval-clock `horizon=...`), `brier`,
+  `integrated_brier`, and `calibration`, strictly using prediction-time-only `TestCohort.table`
+  information.
+- **Gallery walkthrough (T-24).** New CI-executed example
+  [Mixed billing cycles & upfront LTV](gallery/billing-cycles.md).
+
+### Fixed
+
+**Re-run advisory:** results from `from_status` when customers had a post-snapshot status mapped
+to `"exclude"`, and IPCW `brier` / `integrated_brier` scores when churn events were tied with
+censoring times, change in this release -- see the first two items.
+
+- **`from_status` could drop historically at-risk customers using a post-snapshot `"exclude"`
+  status.** Status mapping ran before as-of snapshot censoring, so a customer whose exit happened
+  *after* `active_as_of` with a status mapped to `"exclude"` (e.g. a future upgrade) disappeared
+  from the historical risk set. Snapshot censoring (`exit_date > active_as_of`) now runs first,
+  setting post-snapshot rows to right-censored `"active"` before applying `status_map`.
+- **IPCW `brier` and `integrated_brier` misweighted churns tied with censoring times.** Under the
+  standard event-before-censoring tie convention (Kvamme & Borgan 2023), events tied at time `u`
+  precede censoring at `u` and are excluded from the censoring risk set at `u`, with event weights
+  using left-limit `G(T_i-)`. `_censoring_km` and `_ipcw_brier_scores` now enforce this tie rule
+  consistently.
+- **`from_intervals` now validates raw `event_col` values before integer conversion**, rejecting
+  fractional floats (e.g. `0.9`, `1.9`) and nulls instead of silently truncating them to `0`/`1`.
+- **`CoxPH.fit` now handles same-day churns (`exit_tenure == 0`)** when no delayed entry is
+  present, `_breslow_increments` handles `entry <= 0` at `t = 0`, and `correct_baseline_for_entry`
+  no longer touches private lifelines `_compute_*` helpers.
+- **`ParametricSurvival.fit` raises a clear `TenureValidationError` on `exit_tenure == 0`**
+  (breaking down censored-at-0 vs. same-day churns), and **`KaplanMeier` wraps lifelines
+  `StatError`** on early delayed-entry risk-set collapse as `TenureValidationError`.
 
 ## [0.9.4] -- 2026-12-08
 

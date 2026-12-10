@@ -14,7 +14,7 @@ handled uniformly -- a row crossing the cutoff is split exactly at the cutoff.
 from __future__ import annotations
 
 import warnings
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 
 import numpy as np
 import pandas as pd
@@ -43,6 +43,9 @@ class TestCohort:
     prediction_time: pd.Timestamp
     time_unit: str
     covariate_cols: list
+    billing_cycle_col: str | None = None
+    cycle_anchor_col: str | None = None
+    cycle_months: dict[str, int] = field(default_factory=dict)
 
     @property
     def n(self) -> int:
@@ -71,7 +74,11 @@ def temporal_holdout(design, cutoff):
     factor = unit_factor(time_unit)
     covariate_cols = list(getattr(design, "covariate_cols", []) or [])
     group_cols = list(getattr(design, "group_cols", []) or [])
-    carry = covariate_cols + [c for c in group_cols if c not in covariate_cols]
+    billing_cycle_col = getattr(design, "billing_cycle_col", None)
+    cycle_anchor_col = getattr(design, "cycle_anchor_col", None)
+    cycle_months = dict(getattr(design, "cycle_months", None) or {})
+    extra = [c for c in (billing_cycle_col, cycle_anchor_col) if c is not None]
+    carry = list(dict.fromkeys([*covariate_cols, *group_cols, *extra]))
 
     train_rows: list[dict] = []
     test_table_rows: list[dict] = []
@@ -150,7 +157,15 @@ def temporal_holdout(design, cutoff):
     if not design.interval:
         train_design = _single_spell_train(design, cutoff_ts, factor, covariate_cols)
     else:
-        train_design = _interval_train(train_rows, covariate_cols, group_cols, time_unit)
+        train_design = _interval_train(
+            train_rows,
+            covariate_cols,
+            group_cols,
+            time_unit,
+            billing_cycle_col=billing_cycle_col,
+            cycle_anchor_col=cycle_anchor_col,
+            cycle_lengths=cycle_months or None,
+        )
 
     ordered = [ID, "eval_start", "eval_duration", "eval_event", *carry]
     test_table = pd.DataFrame(test_table_rows)[ordered]
@@ -160,6 +175,9 @@ def temporal_holdout(design, cutoff):
         prediction_time=cutoff_ts,
         time_unit=time_unit,
         covariate_cols=covariate_cols,
+        billing_cycle_col=billing_cycle_col,
+        cycle_anchor_col=cycle_anchor_col,
+        cycle_months=cycle_months,
     )
     return train_design, test_cohort
 
@@ -203,13 +221,25 @@ def _single_spell_train(design, cutoff_ts, factor, covariate_cols) -> StudyDesig
         unmapped_statuses=list(design.unmapped_statuses),
         informative_censoring_statuses=list(design.informative_censoring_statuses),
         active_as_of=cutoff_ts,  # the training snapshot IS the cutoff
+        billing_cycle_col=getattr(design, "billing_cycle_col", None),
+        cycle_anchor_col=getattr(design, "cycle_anchor_col", None),
+        cycle_months=dict(getattr(design, "cycle_months", None) or {}),
     )
     # temporal_holdout already required the parent to be estimable; carry that gate.
     train.audited = design.audited
     return train
 
 
-def _interval_train(train_rows, covariate_cols, group_cols, time_unit) -> StudyDesign:
+def _interval_train(
+    train_rows,
+    covariate_cols,
+    group_cols,
+    time_unit,
+    *,
+    billing_cycle_col=None,
+    cycle_anchor_col=None,
+    cycle_lengths=None,
+) -> StudyDesign:
     return StudyDesign.from_intervals(
         pd.DataFrame(train_rows),
         id_col=ID,
@@ -220,6 +250,9 @@ def _interval_train(train_rows, covariate_cols, group_cols, time_unit) -> StudyD
         covariate_cols=covariate_cols,
         group_cols=group_cols,
         time_unit=time_unit,
+        billing_cycle_col=billing_cycle_col,
+        cycle_anchor_col=cycle_anchor_col,
+        cycle_lengths=cycle_lengths,
     )
 
 

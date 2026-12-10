@@ -36,6 +36,15 @@ class GroupCurve:
     # time-varying Cox prediction ends at the covariate path's last stop). Caps the effective
     # horizon; infinite means no such limit.
     support_end: float = float("inf")
+    # Optional billing-schedule metadata for upfront LTV (T-21):
+    # - billing_cycle: cadence label (e.g. "monthly", "annual"), "__mixed__" when pooled over
+    #   heterogeneous cadences, or None when no billing_cycle_col was declared.
+    # - cycle_months: integer billing cycle length in calendar months (None if unknown/mixed).
+    # - payment_times: optional ascending array of scheduled payment tenures in time_unit
+    #   (including t=0 when origin sits on the renewal grid).
+    billing_cycle: str | None = None
+    cycle_months: int | None = None
+    payment_times: np.ndarray | None = None
 
     def at(self, t: np.ndarray) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
         """Step lookup of survival (+ CI): value at the last jump time <= t (right-continuous)."""

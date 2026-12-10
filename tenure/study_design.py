@@ -11,11 +11,13 @@ The interval/counting-process schema arrives in a later (v0.3) slice.
 from __future__ import annotations
 
 import warnings
+from collections.abc import Mapping
 
 import numpy as np
 import pandas as pd
 
-from tenure._frame import ENTRY, EVENT, EXIT, ID, ORIGIN, STATUS, to_tenure
+from tenure._billing import resolve_cycle_anchors, validate_billing_cycles
+from tenure._frame import CYCLE_ANCHOR, ENTRY, EVENT, EXIT, ID, ORIGIN, STATUS, to_tenure
 from tenure.exceptions import TenureValidationError
 
 _VALID_INTENTS = ("event", "censored", "exclude")
@@ -122,6 +124,32 @@ def _parse_optional_dates(series: pd.Series, col: str) -> pd.Series:
     return parsed
 
 
+def _validate_binary_event(series: pd.Series, col: str) -> pd.Series:
+    """Validate raw event_col values as exact 0/1 or booleans BEFORE casting to int.
+
+    Casting directly via ``.astype(int)`` would silently truncate floats such as ``0.9`` -> ``0``
+    and ``1.9`` -> ``1``.
+    """
+    if series.isna().any():
+        raise TenureValidationError(f"{col!r} contains null value(s); event_col must be 0/1.")
+    if pd.api.types.is_bool_dtype(series):
+        return series.astype(int)
+    if pd.api.types.is_numeric_dtype(series):
+        vals = series.to_numpy()
+        if not np.isfinite(vals).all() or not np.isin(vals, (0, 1)).all():
+            raise TenureValidationError("event_col must contain only 0/1 (or boolean) values.")
+        return series.astype(int)
+    out = []
+    for val in series.tolist():
+        if isinstance(val, bool | np.bool_):
+            out.append(int(val))
+        elif isinstance(val, int | np.integer | float | np.floating) and val in (0, 1):
+            out.append(int(val))
+        else:
+            raise TenureValidationError("event_col must contain only 0/1 (or boolean) values.")
+    return pd.Series(out, index=series.index, dtype=int)
+
+
 def _validate_intervals(ids, origin, start, end, event) -> None:
     """Per-subject interval checks: contiguous & non-overlapping, terminal-only event, start<end."""
     work = pd.DataFrame(
@@ -189,6 +217,9 @@ class StudyDesign:
         unmapped_statuses: list | None = None,
         informative_censoring_statuses: list | None = None,
         active_as_of: pd.Timestamp | None = None,
+        billing_cycle_col: str | None = None,
+        cycle_anchor_col: str | None = None,
+        cycle_months: dict[str, int] | None = None,
     ) -> None:
         self.canonical = canonical
         self.analysis_start = analysis_start
@@ -210,6 +241,10 @@ class StudyDesign:
         # Snapshot date (single-spell schemas). Subjects censored AT it are current customers;
         # censored earlier means a non-churn exit (e.g. a migration), not a live customer.
         self.active_as_of = active_as_of
+        # Optional billing-cycle metadata (T-18, docs/discrete-billing-plan.md).
+        self.billing_cycle_col = billing_cycle_col
+        self.cycle_anchor_col = cycle_anchor_col
+        self.cycle_months: dict[str, int] = dict(cycle_months or {})
         # Set True once audit() has run on this design; gates fitting when rows were silently
         # dropped (n_unmapped > 0) so the low-level path cannot bypass the design audit.
         self.audited = False
@@ -286,8 +321,18 @@ class StudyDesign:
         unmapped_statuses=None,
         informative_censoring_statuses=None,
         active_as_of_ts=None,
+        billing_cycle_col: str | None = None,
+        cycle_anchor_col: str | None = None,
+        cycle_lengths: Mapping[str, int] | None = None,
+        interval_start=None,
     ) -> StudyDesign:
         """Shared finalizer: validate, derive tenures, and build the canonical table."""
+        if billing_cycle_col is None:
+            if cycle_anchor_col is not None:
+                raise TenureValidationError("cycle_anchor_col requires billing_cycle_col.")
+            if cycle_lengths is not None:
+                raise TenureValidationError("cycle_lengths requires billing_cycle_col.")
+
         origin = pd.to_datetime(origin).reset_index(drop=True)
         exit_date = pd.to_datetime(exit_date).reset_index(drop=True)
 
@@ -351,6 +396,31 @@ class StudyDesign:
         for col in dict.fromkeys([*group_cols, *covariate_cols]):
             canonical[col] = data[col].to_numpy()
 
+        cycle_months: dict[str, int] = {}
+        resolved_anchor_col: str | None = None
+        if billing_cycle_col is not None:
+            cycle_months = validate_billing_cycles(
+                data[billing_cycle_col], billing_cycle_col, cycle_lengths
+            )
+            anchors = resolve_cycle_anchors(
+                data,
+                ids=ids,
+                origin=origin,
+                billing_cycle_col=billing_cycle_col,
+                cycle_anchor_col=cycle_anchor_col,
+                interval=interval,
+                interval_start=interval_start,
+            )
+            if billing_cycle_col not in canonical.columns:
+                canonical[billing_cycle_col] = data[billing_cycle_col].to_numpy()
+            resolved_anchor_col = cycle_anchor_col if cycle_anchor_col is not None else CYCLE_ANCHOR
+            if cycle_anchor_col is None and resolved_anchor_col in canonical.columns:
+                raise TenureValidationError(
+                    f"Column {resolved_anchor_col!r} collides with the derived renewal-anchor "
+                    "column; pass cycle_anchor_col explicitly or rename that column."
+                )
+            canonical[resolved_anchor_col] = anchors.to_numpy()
+
         covariate_mappings = _build_covariate_mappings(data, covariate_cols)
 
         return cls(
@@ -372,6 +442,9 @@ class StudyDesign:
             unmapped_statuses=unmapped_statuses,
             informative_censoring_statuses=informative_censoring_statuses,
             active_as_of=active_as_of_ts,
+            billing_cycle_col=billing_cycle_col,
+            cycle_anchor_col=resolved_anchor_col,
+            cycle_months=cycle_months,
         )
 
     @classmethod
@@ -393,6 +466,9 @@ class StudyDesign:
         dedup_policy: str = "error",
         attest_origin_correct: bool | None = None,
         attest_invariant_covariates: list[str] | None = None,
+        billing_cycle_col: str | None = None,
+        cycle_anchor_col: str | None = None,
+        cycle_lengths: Mapping[str, int] | None = None,
     ) -> StudyDesign:
         """Build a design from origin + churn-date columns (null churn date = active).
 
@@ -431,6 +507,14 @@ class StudyDesign:
                 the check cannot otherwise verify it.
             attest_invariant_covariates: Names of covariates you attest are origin-time-legitimate
                 (e.g. an annual plan that can only exist after month one), clearing TNR004 for them.
+            billing_cycle_col: Optional column naming each subject's billing cadence (``"monthly"``,
+                ``"quarterly"``, ``"semiannual"``, ``"annual"``, or custom labels via
+                ``cycle_lengths``).
+            cycle_anchor_col: Optional explicit renewal-anchor date column (e.g. cycle start or
+                next renewal date) when ``origin_col`` cannot recover the renewal phase (delayed
+                entrants or same-cadence re-anchors). Requires ``billing_cycle_col``.
+            cycle_lengths: Optional mapping of custom cadence label -> positive integer calendar
+                months, extending the built-in vocabulary. Requires ``billing_cycle_col``.
 
         Returns:
             A :class:`StudyDesign` over the canonical internal table, ready for ``audit`` and then
@@ -441,6 +525,10 @@ class StudyDesign:
         required = [id_col, origin_col, churn_date_col, *group_cols, *covariate_cols]
         if entry_col is not None:
             required.append(entry_col)
+        if billing_cycle_col is not None:
+            required.append(billing_cycle_col)
+        if cycle_anchor_col is not None:
+            required.append(cycle_anchor_col)
         _check_columns(df, required)
 
         data = _resolve_duplicates(df.reset_index(drop=True), id_col, dedup_policy, origin_col)
@@ -474,6 +562,9 @@ class StudyDesign:
             attest_origin_correct=attest_origin_correct,
             attest_invariant_covariates=attest_invariant_covariates,
             active_as_of_ts=active_as_of_ts,
+            billing_cycle_col=billing_cycle_col,
+            cycle_anchor_col=cycle_anchor_col,
+            cycle_lengths=cycle_lengths,
         )
 
     @classmethod
@@ -497,20 +588,33 @@ class StudyDesign:
         dedup_policy: str = "error",
         attest_origin_correct: bool | None = None,
         attest_invariant_covariates: list[str] | None = None,
+        billing_cycle_col: str | None = None,
+        cycle_anchor_col: str | None = None,
+        cycle_lengths: Mapping[str, int] | None = None,
     ) -> StudyDesign:
         """Build a design from origin + exit + status columns via an explicit ``status_map``.
 
-        Each status maps to one of {event, censored, exclude}. Excluded rows are dropped and
-        counted (``n_excluded``); statuses absent from the map are also dropped and counted
-        (``n_unmapped``) and flagged by the audit (TNR003) -- never silently coerced. An exit after
-        ``active_as_of`` is censored at the snapshot (the subject was active then), as in
-        ``from_event_dates``: a post-snapshot outcome never enters the fit.
+        Each status maps to one of {event, censored, exclude}, interpreted as an **exit
+        disposition observed on or before ``active_as_of``**:
+
+        - An exit after ``active_as_of`` is censored at the snapshot (the subject was active
+          then), as in ``from_event_dates``: a post-snapshot outcome -- including a future exit
+          status mapped to ``exclude`` -- never enters the fit or drops a historically at-risk
+          subject. (If you need to drop baseline-ineligible rows such as internal test accounts
+          regardless of date, filter them out before calling ``from_status``.)
+        - Excluded rows (exiting on or before ``active_as_of``) are dropped and counted
+          (``n_excluded``); statuses absent from the map are also dropped and counted
+          (``n_unmapped``) and flagged by the audit (TNR003) -- never silently coerced.
         """
         group_cols = list(group_cols or [])
         covariate_cols = list(covariate_cols or [])
         required = [id_col, origin_col, exit_col, status_col, *group_cols, *covariate_cols]
         if entry_col is not None:
             required.append(entry_col)
+        if billing_cycle_col is not None:
+            required.append(billing_cycle_col)
+        if cycle_anchor_col is not None:
+            required.append(cycle_anchor_col)
         _check_columns(df, required)
 
         bad_intents = set(status_map.values()) - set(_VALID_INTENTS)
@@ -527,28 +631,36 @@ class StudyDesign:
         analysis_start_ts = _coerce_ts(analysis_start, "analysis_start")
         event_observed_from_ts = _coerce_ts(event_observed_from, "event_observed_from")
 
-        status = data[status_col]
-        intent = status.map(status_map)
-        present = list(pd.unique(status))
-        unmapped_statuses = [s for s in present if s not in status_map]
-        n_unmapped = int(intent.isna().sum())
-        n_excluded = int((intent == "exclude").sum())
+        # As-of censoring BEFORE applying exit dispositions: a subject whose exit falls after
+        # active_as_of was active at the snapshot, so a post-snapshot outcome (churn, upgrade
+        # mapped to exclude, etc.) must neither enter the fit nor drop them from the historical
+        # risk set.
+        raw_exit = pd.to_datetime(data[exit_col], errors="raise")
+        after_snapshot = (raw_exit > active_as_of_ts).to_numpy()
 
-        keep = intent.isin(("event", "censored")).to_numpy()
+        status = data[status_col]
+        observed = ~after_snapshot
+        intent = status.map(status_map)
+        present_obs = list(pd.unique(status[observed]))
+        unmapped_statuses = [s for s in present_obs if s not in status_map]
+        n_unmapped = int((observed & intent.isna().to_numpy()).sum())
+        n_excluded = int((observed & (intent == "exclude").to_numpy()).sum())
+
+        keep = after_snapshot | intent.isin(("event", "censored")).to_numpy()
         kept = data.loc[keep].reset_index(drop=True)
+        kept_after = after_snapshot[keep]
         kept_intent = intent[keep].reset_index(drop=True)
         origin = pd.to_datetime(kept[origin_col], errors="raise")
-        exit_date = pd.to_datetime(kept[exit_col], errors="raise")
+        exit_date = raw_exit.loc[keep].reset_index(drop=True)
         event = (kept_intent == "event").astype(int)
         status_label = kept[status_col].reset_index(drop=True)
 
-        # As-of censoring, as in from_event_dates: an exit after the snapshot is in the future
-        # relative to active_as_of, so it cannot be an observed outcome. Censor it at the snapshot
-        # (the subject was active then) instead of letting a future churn enter the fit.
-        after_snapshot = (exit_date > active_as_of_ts).to_numpy()
-        if after_snapshot.any():
-            exit_date = exit_date.where(~after_snapshot, active_as_of_ts)
-            event = event.where(~after_snapshot, 0)
+        if kept_after.any():
+            exit_date = exit_date.where(~kept_after, active_as_of_ts)
+            event = event.where(~kept_after, 0)
+            status_label = pd.Series(
+                np.where(kept_after, "active", status_label.astype(object).to_numpy())
+            )
 
         # Informative censoring: censored rows that exit before the snapshot are not ordinary
         # administrative right-censoring (TNR003 warns).
@@ -577,6 +689,9 @@ class StudyDesign:
             unmapped_statuses=unmapped_statuses,
             informative_censoring_statuses=informative,
             active_as_of_ts=active_as_of_ts,
+            billing_cycle_col=billing_cycle_col,
+            cycle_anchor_col=cycle_anchor_col,
+            cycle_lengths=cycle_lengths,
         )
 
     @classmethod
@@ -592,6 +707,9 @@ class StudyDesign:
         covariate_cols: list[str] | None = None,
         group_cols: list[str] | None = None,
         time_unit: str = "day",
+        billing_cycle_col: str | None = None,
+        cycle_anchor_col: str | None = None,
+        cycle_lengths: Mapping[str, int] | None = None,
     ) -> StudyDesign:
         """Build a counting-process (start-stop) design with time-varying covariates.
 
@@ -612,13 +730,17 @@ class StudyDesign:
             *covariate_cols,
             *group_cols,
         ]
+        if billing_cycle_col is not None:
+            required.append(billing_cycle_col)
+        if cycle_anchor_col is not None:
+            required.append(cycle_anchor_col)
         _check_columns(df, required)
 
         data = df.reset_index(drop=True)
         origin = pd.to_datetime(data[origin_col], errors="raise")
         start = pd.to_datetime(data[interval_start_col], errors="raise")
         end = pd.to_datetime(data[interval_end_col], errors="raise")
-        event = data[event_col].astype(int)
+        event = _validate_binary_event(data[event_col], event_col)
 
         _validate_intervals(data[id_col], origin, start, end, event)
 
@@ -639,4 +761,8 @@ class StudyDesign:
             entry_col=interval_start_col,  # entry_tenure = interval_start - origin
             includes_pre_entry_churners=None,
             time_unit=time_unit,
+            billing_cycle_col=billing_cycle_col,
+            cycle_anchor_col=cycle_anchor_col,
+            cycle_lengths=cycle_lengths,
+            interval_start=start,
         )

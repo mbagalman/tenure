@@ -140,3 +140,37 @@ def test_from_status_feeds_estimators():
     km = tenure.KaplanMeier().fit(design)
     out = tenure.rmst(km, horizon=120.0, min_at_risk=1)
     assert out.iloc[0]["rmst"] > 0
+
+
+def test_from_status_post_snapshot_exclude_does_not_drop_historical_risk():
+    # A customer active at active_as_of (day 10) who later upgrades (day 20, mapped to 'exclude')
+    # must stay in the historical risk set as censored at the snapshot -- not be dropped by a
+    # future outcome. Day-5 KM survival must be 0.50 (1 of 2 survived), never 0.00.
+    base = pd.Timestamp("2025-01-01")
+    d = lambda days: base + pd.to_timedelta(days, unit="D")  # noqa: E731
+    df = pd.DataFrame(
+        {
+            "cid": ["a", "b"],
+            "start": [base, base],
+            "exit": [d(5), d(20)],
+            "status": ["churn", "upgrade"],
+        }
+    )
+    design = StudyDesign.from_status(
+        df,
+        id_col="cid",
+        origin_col="start",
+        exit_col="exit",
+        status_col="status",
+        status_map={"churn": "event", "upgrade": "exclude"},
+        active_as_of=d(10),
+    )
+    assert design.n == 2
+    assert design.n_excluded == 0
+    tbl = design.derive().set_index("id")
+    assert tbl.loc["b", EVENT] == 0
+    assert tbl.loc["b", STATUS] == "active"
+    assert tbl.loc["b", "exit_tenure"] == pytest.approx(10.0)
+    km = tenure.KaplanMeier().fit(design)
+    s5 = float(km.survival_at([5.0])["survival"].iloc[0])
+    assert s5 == pytest.approx(0.5)

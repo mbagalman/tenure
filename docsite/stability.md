@@ -19,7 +19,7 @@ under you within a major version.
 3. **Tidy-frame columns.** The column names (and order) of every documented DataFrame return --
    `retention_at`, `rmst`, `survival_weighted_ltv`, `SummaryReport.table`, `RiskScores.table`,
    `ValidationResult.table`, `LogRankReport.table`, and the rest -- are part of the API.
-4. **Check and footgun IDs.** `TNR001`-`TNR006` and `VAL001`-`VAL003` are permanent, citable
+4. **Check and footgun IDs.** `TNR001`-`TNR007` and `VAL001`-`VAL003` are permanent, citable
    identifiers; a pasted audit or validation report stays meaningful forever.
 5. **Exception types.** Documented failure modes keep raising the documented exception types
    (`TenureValidationError`, `AuditBlockedError`, ...).

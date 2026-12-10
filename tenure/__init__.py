@@ -14,6 +14,7 @@ from tenure.estimators import (
     CoxDiagnosticReport,
     CoxPH,
     CumulativeHazardFunction,
+    DiscreteHazard,
     GroupCurve,
     HazardCurve,
     HybridGroupCurve,
@@ -66,7 +67,7 @@ from tenure.validation import (
 )
 from tenure.workflow import RetentionResult, RetentionStudy
 
-__version__ = "0.9.4"
+__version__ = "0.9.5"
 
 __all__ = [
     "StudyDesign",
@@ -76,6 +77,7 @@ __all__ = [
     "NelsonAalen",
     "CoxPH",
     "CoxDiagnosticReport",
+    "DiscreteHazard",
     "TimeVaryingCox",
     "ParametricSurvival",
     "ParametricGroupCurve",

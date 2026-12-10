@@ -41,6 +41,10 @@ Kaplan-Meier, Cox, and time-varying Cox are interchangeable downstream.
 
 ::: tenure.estimators.time_varying_cox.TimeVaryingCox
 
+## Discrete-time hazard
+
+::: tenure.estimators.discrete_hazard.DiscreteHazard
+
 ## Landmarking
 
 ::: tenure.landmark.landmark

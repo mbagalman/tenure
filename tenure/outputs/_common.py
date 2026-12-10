@@ -11,8 +11,16 @@ DEFAULT_HORIZONS = (30, 60, 90, 180, 365)
 DEFAULT_MIN_AT_RISK = 10
 
 # Period length in days, used to reconcile a margin's period with the curve's time unit.
-PERIOD_DAYS = {"day": 1.0, "week": 7.0, "month": 30.4375}
+PERIOD_DAYS = {
+    "day": 1.0,
+    "week": 7.0,
+    "month": 30.4375,
+    "quarter": 3.0 * 30.4375,
+    "semiannual": 6.0 * 30.4375,
+    "year": 12.0 * 30.4375,
+}
 UNIT_DAYS = {"day": 1.0, "week": 7.0, "month": 30.4375}
+BILLING_TIMINGS = ("prorated", "upfront")
 
 
 def as_survival(estimator) -> SurvivalFunction:
@@ -44,6 +52,15 @@ def validate_discount_rate(discount_rate) -> float:
             f"discount_rate must be finite and > -1; got {discount_rate!r}."
         )
     return value
+
+
+def validate_billing_timing(billing_timing: str) -> str:
+    """Validate ``billing_timing`` in ``('prorated', 'upfront')``."""
+    if billing_timing not in BILLING_TIMINGS:
+        raise TenureValidationError(
+            f"Unsupported billing_timing {billing_timing!r}; choose from {list(BILLING_TIMINGS)}."
+        )
+    return billing_timing
 
 
 def audit_verdict(report) -> str:

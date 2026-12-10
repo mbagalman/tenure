@@ -8,6 +8,7 @@ sees dollars divorced from their caveats.
 from __future__ import annotations
 
 from dataclasses import dataclass, field
+from typing import Any
 
 import numpy as np
 import pandas as pd
@@ -20,6 +21,7 @@ from tenure.outputs._common import (
     audit_verdict,
 )
 from tenure.outputs._margin import describe as describe_margin
+from tenure.outputs._upfront import describe_cohort_schedule_source
 from tenure.outputs.ltv import survival_weighted_ltv
 from tenure.outputs.retention import retention_at, rmst
 
@@ -69,22 +71,25 @@ class SummaryReport:
 
 
 def summarize(
-    estimator,
+    estimator: Any,
     *,
-    period_margin,
+    period_margin: Any,
     ltv_horizon: float,
-    horizons=DEFAULT_HORIZONS,
+    horizons: Any = DEFAULT_HORIZONS,
     period: str = "month",
     discount_rate: float = 0.0,
     currency: str = "USD",
     min_at_risk: int = DEFAULT_MIN_AT_RISK,
-    audit_report=None,
+    audit_report: Any = None,
+    billing_timing: str = "prorated",
+    payment_schedule: Any = None,
 ) -> SummaryReport:
     """Assemble retention-at-horizons, RMST, and LTV into one self-documenting report.
 
     ``horizons`` accepts a sequence or a scalar; ``horizons=[]`` yields a report with RMST/LTV
-    only (no retention columns). ``horizons=()`` etc. likewise. ``period_margin`` takes every form
-    :func:`survival_weighted_ltv` accepts (a number, a schedule, or a mapping by group).
+    only (no retention columns). ``horizons=()`` etc. likewise. ``period_margin``,
+    ``billing_timing``, and ``payment_schedule`` take every form :func:`survival_weighted_ltv`
+    accepts.
     """
     survival = as_survival(estimator)
     # np.asarray first: a scalar string like "30" must become [30.0], never iterate to
@@ -101,6 +106,8 @@ def summarize(
         discount_rate=discount_rate,
         period=period,
         min_at_risk=min_at_risk,
+        billing_timing=billing_timing,
+        payment_schedule=payment_schedule,
     )
     support = evaluate_horizon_support(
         survival, sorted(set(horizons) | {float(ltv_horizon)}), min_at_risk=min_at_risk
@@ -139,6 +146,12 @@ def summarize(
         "horizons": horizons,
         "currency": currency,
         "period": period,
+        "billing_timing": billing_timing,
+        **(
+            {"payment_schedule_source": describe_cohort_schedule_source(survival, payment_schedule)}
+            if billing_timing == "upfront"
+            else {}
+        ),
         "period_margin": describe_margin(period_margin),
         "ltv_horizon_requested": float(ltv_horizon),
         "discount_rate": float(discount_rate),

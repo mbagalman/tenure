@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from tenure.estimators.cox import CoxDiagnosticReport, CoxPH
+from tenure.estimators.discrete_hazard import DiscreteHazard
 from tenure.estimators.hybrid import HybridGroupCurve, hybrid_survival
 from tenure.estimators.kaplan_meier import KaplanMeier
 from tenure.estimators.logrank import LogRankReport, logrank_test
@@ -16,6 +17,7 @@ __all__ = [
     "NelsonAalen",
     "CoxPH",
     "CoxDiagnosticReport",
+    "DiscreteHazard",
     "TimeVaryingCox",
     "ParametricSurvival",
     "ParametricGroupCurve",

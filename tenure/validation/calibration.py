@@ -10,6 +10,7 @@ the reporting layer plots; compute stays separate from the plot (A10).
 from __future__ import annotations
 
 import warnings
+from typing import Any
 
 import numpy as np
 import pandas as pd
@@ -24,7 +25,14 @@ from tenure.validation.metrics import (
 from tenure.validation.result import VAL002_HORIZON_SUPPORT, ValidationResult
 
 
-def calibration(model, test_cohort, *, horizon: float, n_bins: int = 10) -> ValidationResult:
+def calibration(
+    model,
+    test_cohort,
+    *,
+    horizon: float,
+    n_bins: int = 10,
+    future_schedule: Any = None,
+) -> ValidationResult:
     """Predicted-vs-observed survival at ``horizon``, binned by predicted survival.
 
     ``.table`` has one row per bin: ``bin``, ``mean_predicted``, ``observed`` (KM at the horizon),
@@ -41,7 +49,9 @@ def calibration(model, test_cohort, *, horizon: float, n_bins: int = 10) -> Vali
     if n_bins < 2:
         raise TenureValidationError("calibration n_bins must be >= 2.")
 
-    estimate, n_extrapolated = _conditional_survival_matrix(model, test_cohort, np.array([horizon]))
+    estimate, n_extrapolated = _conditional_survival_matrix(
+        model, test_cohort, np.array([horizon]), future_schedule=future_schedule
+    )
     pct_extrapolated = n_extrapolated / estimate.size if estimate.size else 0.0
     material = pct_extrapolated >= _EXTRAPOLATION_WARN_FRACTION
     if material:

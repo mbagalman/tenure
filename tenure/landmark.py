@@ -32,6 +32,14 @@ def landmark(design, landmark_time: float) -> StudyDesign:
         )
     ensure_estimable(design)  # a blocked design must not be laundered into a fresh, unblocked one
     covariate_cols = list(getattr(design, "covariate_cols", []) or [])
+    billing_cycle_col = getattr(design, "billing_cycle_col", None)
+    cycle_anchor_col = getattr(design, "cycle_anchor_col", None)
+    cycle_months = dict(getattr(design, "cycle_months", None) or {})
+    carry = list(
+        dict.fromkeys(
+            [*covariate_cols, *[c for c in (billing_cycle_col, cycle_anchor_col) if c is not None]]
+        )
+    )
     table = design.canonical
     factor = unit_factor(design.time_unit)
 
@@ -52,7 +60,7 @@ def landmark(design, landmark_time: float) -> StudyDesign:
                 "start": origin + pd.to_timedelta(landmark_time * factor, unit="D"),
                 "end": origin + pd.to_timedelta(final_exit * factor, unit="D"),
                 "event": int(group[EVENT].max()),
-                **{col: as_of[col] for col in covariate_cols},
+                **{col: as_of[col] for col in carry},
             }
         )
 
@@ -71,4 +79,7 @@ def landmark(design, landmark_time: float) -> StudyDesign:
         event_col="event",
         covariate_cols=covariate_cols,
         time_unit=design.time_unit,
+        billing_cycle_col=billing_cycle_col,
+        cycle_anchor_col=cycle_anchor_col,
+        cycle_lengths=cycle_months or None,
     )

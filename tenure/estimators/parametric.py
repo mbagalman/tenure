@@ -35,8 +35,8 @@ from lifelines import (
 from scipy.integrate import quad
 from scipy.stats import norm
 
-from tenure._frame import as_estimator_frame, ensure_estimable
-from tenure.estimators.kaplan_meier import _group_labels
+from tenure._frame import EVENT, EXIT, as_estimator_frame, ensure_estimable
+from tenure.estimators.kaplan_meier import _billing_meta, _group_labels
 from tenure.estimators.survival import GroupCurve, SurvivalFunction
 from tenure.exceptions import TenureValidationError
 
@@ -144,16 +144,45 @@ class ParametricSurvival:
     def fit(self, data, *, by=None) -> ParametricSurvival:
         ensure_estimable(data)
         table = data.derive() if hasattr(data, "derive") else data
+        zero = table[EXIT].to_numpy(dtype=float) <= 0.0
+        if zero.any():
+            n_zero = int(zero.sum())
+            n_events = int((zero & (table[EVENT].to_numpy(dtype=int) == 1)).sum())
+            n_censored = n_zero - n_events
+            parts = []
+            if n_censored:
+                parts.append(f"{n_censored} censored at tenure 0 (e.g. signed up on active_as_of)")
+            if n_events:
+                parts.append(f"{n_events} same-day churn(s)")
+            detail = ", ".join(parts)
+            raise TenureValidationError(
+                f"ParametricSurvival({self.distribution!r}) requires strictly positive tenures, "
+                f"but {n_zero} row(s) have exit_tenure == 0 ({detail}). Continuous parametric "
+                "distributions are undefined at t = 0; exclude zero-tenure rows before fitting "
+                "(or use KaplanMeier / CoxPH, which handle them directly)."
+            )
         time_unit = getattr(data, "time_unit", "day")
         labels, order = _group_labels(table, by)
         curves: dict[str, ParametricGroupCurve] = {}
         for label in order:
             mask = (labels == label).to_numpy()
-            curves[label] = self._fit_one(as_estimator_frame(table.loc[mask]))
+            sub = table.loc[mask]
+            b_cyc, c_mo = _billing_meta(data, sub)
+            curves[label] = self._fit_one(
+                as_estimator_frame(sub),
+                billing_cycle=b_cyc,
+                cycle_months=c_mo,
+            )
         self._survival = SurvivalFunction(curves, time_unit=time_unit)
         return self
 
-    def _fit_one(self, ef) -> ParametricGroupCurve:
+    def _fit_one(
+        self,
+        ef,
+        *,
+        billing_cycle: str | None = None,
+        cycle_months: int | None = None,
+    ) -> ParametricGroupCurve:
         fitter_cls, attrs = _DISTRIBUTIONS[self.distribution]
         fitter = fitter_cls(alpha=self.alpha)
         fitter.fit(durations=ef.duration, event_observed=ef.event, entry=ef.entry)
@@ -177,6 +206,8 @@ class ParametricSurvival:
             risk_times=risk_times,
             n_at_risk=n_at_risk,
             last_event_time=last_event_time,
+            billing_cycle=billing_cycle,
+            cycle_months=cycle_months,
             distribution=self.distribution,
             params=params,
         )

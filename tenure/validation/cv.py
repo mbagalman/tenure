@@ -95,6 +95,9 @@ def _rebuild(design, rows: pd.DataFrame) -> StudyDesign:
         unmapped_statuses=list(design.unmapped_statuses),
         informative_censoring_statuses=list(design.informative_censoring_statuses),
         active_as_of=getattr(design, "active_as_of", None),
+        billing_cycle_col=getattr(design, "billing_cycle_col", None),
+        cycle_anchor_col=getattr(design, "cycle_anchor_col", None),
+        cycle_months=dict(getattr(design, "cycle_months", None) or {}),
     )
     # Carry the audit gate: panel_folds already required the parent to be estimable, so its folds
     # are too (a fresh __init__ resets audited=False, which would re-block an audited parent).
@@ -209,8 +212,10 @@ def _fold_risk(model, test_design) -> np.ndarray:
     if fitter is None or encode is None:
         raise TenureValidationError(
             "cross_validate needs a Cox-family model (CoxPH or TimeVaryingCox -- something with "
-            f"per-subject covariate risk); got {type(model).__name__}. An overall KM predicts one "
-            "cohort curve, so its C-index is ~0.5 by construction (DV4-5) and CV adds nothing."
+            f"horizon-free per-subject covariate risk); got {type(model).__name__}. For "
+            "DiscreteHazard (whose risk is horizon-dependent across renewal schedules), use "
+            "temporal_holdout with concordance(..., horizon=...), brier, integrated_brier, "
+            "or calibration."
         )
     encoded = encode(test_design)
     return np.asarray(fitter.predict_partial_hazard(encoded), dtype=float)

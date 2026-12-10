@@ -7,15 +7,41 @@ prediction output. It carries the audited-design provenance, like SummaryReport.
 from __future__ import annotations
 
 from dataclasses import dataclass, field
+from typing import Any
 
+import numpy as np
 import pandas as pd
 
-from tenure._frame import ID
-from tenure.estimators.cox import survival_at_step
+from tenure._frame import EXIT, ID
+from tenure.estimators.cox import predict_survival_aligned, survival_at_step
+from tenure.estimators.discrete_hazard import DiscreteHazard
 from tenure.exceptions import TenureValidationError
 from tenure.outputs._common import audit_verdict, validate_horizon
 
 _SCORE_COLUMNS = ["id", "risk_score", "survival_at_horizon", "risk_percentile"]
+_HORIZON_CLOCKS = ("tenure", "forward")
+
+
+def _cox_forward_survival(
+    fitter, encoded: pd.DataFrame, t0: np.ndarray, horizon: float
+) -> np.ndarray:
+    """Conditional step survival ``S_i(t0_i + horizon) / S_i(t0_i)`` for CoxPH."""
+    out = np.empty(len(encoded), dtype=float)
+    chunk = 2000
+    for start in range(0, len(encoded), chunk):
+        part = encoded.iloc[start : start + chunk]
+        predicted = predict_survival_aligned(fitter, part)
+        times = predicted.index.to_numpy(dtype=float)
+        surv = predicted.to_numpy(dtype=float)
+        for local_i in range(len(part)):
+            col = surv[:, local_i]
+            ti = float(t0[start + local_i])
+            j0 = int(np.searchsorted(times, ti, side="right")) - 1
+            s0 = float(col[j0]) if j0 >= 0 else 1.0
+            j1 = int(np.searchsorted(times, ti + horizon, side="right")) - 1
+            s1 = float(col[j1]) if j1 >= 0 else 1.0
+            out[start + local_i] = float(np.clip(s1 / s0, 0.0, 1.0)) if s0 > 0.0 else 0.0
+    return out
 
 
 @dataclass
@@ -40,32 +66,123 @@ class RiskScores:
         )
 
 
-def churn_risk_scores(cox, design=None, *, horizon: float = 365.0, audit_report=None) -> RiskScores:
-    """Score each customer in ``design`` (default: the model's training design) with a fitted CoxPH.
+def churn_risk_scores(
+    cox: Any,
+    design: Any = None,
+    *,
+    horizon: float = 365.0,
+    audit_report: Any = None,
+    horizon_clock: str = "tenure",
+    future_schedule: Any = None,
+) -> RiskScores:
+    """Score each customer in ``design`` (default: the model's training design) with a fitted
+    ``CoxPH`` or ``DiscreteHazard`` model.
 
     Returns a `RiskScores` whose `.table` is tidy `[id, risk_score, survival_at_horizon,
     risk_percentile]`:
-    - ``risk_score`` = Cox partial hazard ratio exp(beta^T X), i.e. lifelines
-      predict_partial_hazard (higher = riskier).
-    - ``survival_at_horizon`` = predicted survival probability at ``horizon``, read off the
-      step curve (the value at the last event time at or before ``horizon``) -- the same
-      convention as ``retention_at`` and ``CoxPH.predict_survival``.
-    - ``risk_percentile`` = ``rank(pct=True)`` of risk_score within the cohort, in [0, 1].
+    - ``risk_score``: higher = riskier. For ``CoxPH``, the Cox partial hazard ratio
+      ``exp(beta^T X)``; for ``DiscreteHazard``, the horizon-specific churn probability
+      ``1 - survival_at_horizon`` (non-proportional across billing cadences and renewal phases).
+    - ``survival_at_horizon``: predicted survival probability read off the right-continuous step
+      curve. Controlled by ``horizon_clock``:
+      - ``"tenure"`` (default): cohort survival ``S_i(horizon)`` measured from signup ``t = 0``.
+      - ``"forward"``: conditional survival ``S_i(t0_i + horizon) / S_i(t0_i)`` measured forward
+        from each customer's current tenure ``t0_i`` (matching ``TestCohort``'s eval clock and
+        ``residual_ltv``).
+    - ``risk_percentile``: ``rank(pct=True)`` of ``risk_score`` within the cohort, in ``[0, 1]``.
+
+    Args:
+        cox: A fitted :class:`CoxPH` or :class:`DiscreteHazard` estimator.
+        design: The :class:`StudyDesign` to score (defaults to the model's training design).
+        horizon: Scoring horizon in the model's ``time_unit`` (finite and > 0).
+        audit_report: Optional :class:`AuditReport` recorded as provenance in metadata.
+        horizon_clock: ``"tenure"`` (from signup, default) or ``"forward"`` (forward from each
+            customer's current tenure ``exit_tenure``).
+        future_schedule: Optional explicit future cadence switch schedule (``DiscreteHazard``
+            only; default ``None`` holds each customer's as-of-scoring cadence constant).
     """
-    if not hasattr(getattr(cox, "fitter", None), "predict_survival_function"):
+    if horizon_clock not in _HORIZON_CLOCKS:
         raise TenureValidationError(
-            "churn_risk_scores needs a static Cox model (CoxPH): survival_at_horizon requires "
-            "per-subject survival curves, which a time-varying fitter cannot produce from a "
-            "single covariate row. For a TimeVaryingCox use .risk_scores() (per-interval risk) "
-            "or .predict_survival(path) for a covariate path."
+            f"horizon_clock must be one of {list(_HORIZON_CLOCKS)}; got {horizon_clock!r}."
         )
     horizon = validate_horizon(horizon)
+
+    if isinstance(cox, DiscreteHazard):
+        cox._require_fitted()
+        design = design if design is not None else cox.design
+        if cox.design.time_unit != design.time_unit:
+            raise TenureValidationError(
+                f"time_unit mismatch: model was fitted in {cox.design.time_unit!r} but design "
+                f"uses {design.time_unit!r}."
+            )
+        table = design.derive()
+        if getattr(design, "interval", False):
+            # One prediction-time row per customer: terminal (latest as-of-scoring) interval.
+            terminal = (table[EXIT] == table.groupby(ID)[EXIT].transform("max")).to_numpy()
+            table = (
+                table.loc[terminal].drop_duplicates(subset=[ID], keep="last").reset_index(drop=True)
+            )
+        t0 = table[EXIT].to_numpy(dtype=float)
+        prof = table.copy()
+        cust_labels = [f"__score_{i}" for i in range(len(prof))]
+        prof.index = pd.Index(cust_labels)
+        sf = cox.predict_survival(prof, future_schedule=future_schedule)
+
+        survival_at_horizon = np.empty(len(prof), dtype=float)
+        for i, label in enumerate(cust_labels):
+            curve = sf.curve(label)
+            if horizon_clock == "tenure":
+                survival_at_horizon[i] = float(curve.at(np.array([horizon]))[0][0])
+            else:
+                s0 = float(curve.at(np.array([t0[i]]))[0][0])
+                s1 = float(curve.at(np.array([t0[i] + horizon]))[0][0])
+                survival_at_horizon[i] = float(np.clip(s1 / s0, 0.0, 1.0)) if s0 > 0.0 else 0.0
+        risk_score = 1.0 - survival_at_horizon
+
+        scores = pd.DataFrame(
+            {
+                "id": table[ID].to_numpy(),
+                "risk_score": risk_score,
+                "survival_at_horizon": survival_at_horizon,
+                "risk_percentile": pd.Series(risk_score).rank(pct=True).to_numpy(),
+            }
+        )[_SCORE_COLUMNS]
+        metadata = {
+            "horizon": float(horizon),
+            "horizon_clock": horizon_clock,
+            "time_unit": cox.design.time_unit,
+            "model_type": "DiscreteHazard",
+            "n_customers": int(len(scores)),
+            "covariates": list(cox.design.covariate_cols),
+            "audit_verdict": audit_verdict(audit_report),
+        }
+        return RiskScores(table=scores, metadata=metadata)
+
+    if future_schedule is not None:
+        raise TenureValidationError("future_schedule is only supported for DiscreteHazard.")
+    if not hasattr(getattr(cox, "fitter", None), "predict_survival_function"):
+        raise TenureValidationError(
+            "churn_risk_scores needs a static Cox model (CoxPH) or DiscreteHazard: "
+            "survival_at_horizon requires per-subject survival curves, which a time-varying "
+            "fitter cannot produce from a single covariate row. For a TimeVaryingCox use "
+            ".risk_scores() (per-interval risk) or .predict_survival(path) for a covariate path."
+        )
     design = design if design is not None else cox.design
     table = design.derive()
     encoded = cox.encode_for_prediction(design)
+    if getattr(design, "interval", False):
+        # Parity with DiscreteHazard and residual_ltv: one as-of-scoring row per customer.
+        terminal = (table[EXIT] == table.groupby(ID)[EXIT].transform("max")).to_numpy()
+        keep_idx = table.loc[terminal].drop_duplicates(subset=[ID], keep="last").index
+        table = table.loc[keep_idx].reset_index(drop=True)
+        encoded = encoded.loc[keep_idx].reset_index(drop=True)
 
     risk_score = cox.fitter.predict_partial_hazard(encoded).to_numpy(dtype=float)
-    survival_at_horizon = survival_at_step(cox.fitter, encoded, float(horizon))
+    if horizon_clock == "tenure":
+        survival_at_horizon = survival_at_step(cox.fitter, encoded, float(horizon))
+    else:
+        t0 = table[EXIT].to_numpy(dtype=float)
+        survival_at_horizon = _cox_forward_survival(cox.fitter, encoded, t0, float(horizon))
 
     scores = pd.DataFrame(
         {
@@ -78,6 +195,7 @@ def churn_risk_scores(cox, design=None, *, horizon: float = 365.0, audit_report=
 
     metadata = {
         "horizon": float(horizon),
+        "horizon_clock": horizon_clock,
         "time_unit": cox.design.time_unit,
         "n_customers": int(len(scores)),
         "covariates": list(cox.design.covariate_cols),

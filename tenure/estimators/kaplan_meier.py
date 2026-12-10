@@ -9,6 +9,7 @@ from __future__ import annotations
 import numpy as np
 import pandas as pd
 from lifelines import KaplanMeierFitter
+from lifelines.exceptions import StatError
 
 from tenure._frame import as_estimator_frame, ensure_estimable
 from tenure.estimators.survival import GroupCurve, SurvivalFunction
@@ -38,6 +39,23 @@ def _group_labels(table: pd.DataFrame, by) -> tuple[pd.Series, list[str]]:
     return labels, list(pd.unique(labels))
 
 
+def _billing_meta(data, sub: pd.DataFrame) -> tuple[str | None, int | None]:
+    """Infer ``(billing_cycle, cycle_months)`` for a fitted group subset.
+
+    Returns ``("__mixed__", None)`` when the group pools heterogeneous billing cycles from
+    ``data.billing_cycle_col`` so upfront LTV refuses silent pooled valuation (DB-5).
+    """
+    col = getattr(data, "billing_cycle_col", None)
+    if col is None or col not in sub.columns or sub.empty:
+        return None, None
+    uniq = sorted(pd.unique(sub[col].astype(str)).tolist())
+    if len(uniq) == 1:
+        cycle_map = getattr(data, "cycle_months", None) or {}
+        c_mo = cycle_map.get(uniq[0])
+        return uniq[0], (int(c_mo) if c_mo is not None else None)
+    return "__mixed__", None
+
+
 class KaplanMeier:
     """Fit per-group Kaplan-Meier curves and expose them as a SurvivalFunction.
 
@@ -58,13 +76,34 @@ class KaplanMeier:
         curves: dict[str, GroupCurve] = {}
         for label in order:
             mask = (labels == label).to_numpy()
-            curves[label] = self._fit_one(as_estimator_frame(table.loc[mask]))
+            sub = table.loc[mask]
+            b_cyc, c_mo = _billing_meta(data, sub)
+            curves[label] = self._fit_one(
+                as_estimator_frame(sub),
+                label=label,
+                billing_cycle=b_cyc,
+                cycle_months=c_mo,
+            )
         self._survival = SurvivalFunction(curves, time_unit=time_unit)
         return self
 
-    def _fit_one(self, ef) -> GroupCurve:
+    def _fit_one(
+        self,
+        ef,
+        *,
+        label: str = "overall",
+        billing_cycle: str | None = None,
+        cycle_months: int | None = None,
+    ) -> GroupCurve:
         kmf = KaplanMeierFitter(alpha=self.alpha)
-        kmf.fit(durations=ef.duration, event_observed=ef.event, entry=ef.entry)
+        try:
+            kmf.fit(durations=ef.duration, event_observed=ef.event, entry=ef.entry)
+        except StatError as exc:
+            raise TenureValidationError(
+                f"KaplanMeier could not estimate group {label!r}: under delayed entry the early "
+                f"risk set collapsed to zero ({exc}). Condition on a later entry tenure where the "
+                "risk set is populated, or use NelsonAalen / CoxPH."
+            ) from exc
 
         sf = kmf.survival_function_
         ci = kmf.confidence_interval_
@@ -97,6 +136,8 @@ class KaplanMeier:
             risk_times=risk_times,
             n_at_risk=n_at_risk,
             last_event_time=last_event_time,
+            billing_cycle=billing_cycle,
+            cycle_months=cycle_months,
         )
 
     def _require_fitted(self) -> SurvivalFunction:

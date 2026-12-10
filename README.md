@@ -8,12 +8,13 @@ Tenure makes the statistically correct design the default and makes biased desig
 to produce by accident, via a plain-language **study-design audit** that runs *before*
 any number is returned.
 
-> **Status: v0.9.4 (beta -- the 1.0 candidate).** Feature-complete and heavily tested; the API
-> is intended to freeze at 1.0 under the
-> [stability policy](https://mbagalman.github.io/tenure/stability/) once real-world use has had
-> a chance to shape it. Feedback now is what decides the 1.0 surface -- see the
-> [roadmap](https://mbagalman.github.io/tenure/roadmap/). Full documentation, tutorials, and
-> runnable examples live at [mbagalman.github.io/tenure](https://mbagalman.github.io/tenure/).
+> **Status: v0.9.5 (beta -- 1.0 candidate).** Includes the core survival, audit (`TNR001`-`TNR007`),
+> discrete billing-cycle (`DiscreteHazard`, mixed cycles, off-cycle churn, upfront vs. pro-rated
+> LTV), and out-of-time validation surface. The API freezes at 1.0 under the
+> [stability policy](https://mbagalman.github.io/tenure/stability/) once real-world pilot use has
+> had a chance to shape it -- see the [roadmap](https://mbagalman.github.io/tenure/roadmap/). Full
+> documentation, tutorials, and runnable examples live at
+> [mbagalman.github.io/tenure](https://mbagalman.github.io/tenure/).
 
 ## Installation
 
