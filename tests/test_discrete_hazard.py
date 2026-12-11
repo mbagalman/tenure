@@ -63,7 +63,7 @@ def _aligned_delayed_entry_design() -> tuple[StudyDesign, pd.Timestamp]:
     return design, base
 
 
-def _partial_exposure_mixed_design() -> StudyDesign:
+def _partial_exposure_mixed_design(*, score_scale: float = 1.0) -> StudyDesign:
     """Small mixed-cadence cohort with delayed entry, partial exposures, covariates, and both
     renewal-boundary and off-cycle churns -- designed for exact BFGS oracle verification."""
     rows = [
@@ -88,6 +88,7 @@ def _partial_exposure_mixed_design() -> StudyDesign:
         rows,
         columns=["id", "origin", "entry", "exit", "status", "billing_cycle", "plan", "score"],
     )
+    df["score"] *= score_scale
     return StudyDesign.from_status(
         df,
         id_col="id",
@@ -381,6 +382,35 @@ def test_partial_exposure_matches_bfgs_and_hand_likelihood(link: str, penalizer:
         np.exp(model.summary["coef_ci_upper"].to_numpy()),
         rtol=1e-12,
     )
+
+
+@pytest.mark.parametrize(
+    ("score_scale", "penalizer", "max_iter"),
+    [
+        (1e-5, 1e-5, 100),
+        (1e-5, 1e-6, 100),
+        (2e-3, 1e-7, 150),
+    ],
+    ids=["finite_ci", "overflow_ci", "extreme_coef"],
+)
+def test_summary_exponentiates_extreme_confidence_bounds(
+    score_scale: float, penalizer: float, max_iter: int
+) -> None:
+    design = _partial_exposure_mixed_design(score_scale=score_scale)
+    model = DiscreteHazard(penalizer=penalizer, max_iter=max_iter).fit(design)
+    score = model.summary.set_index("covariate").loc["score"]
+    coef_vals = score[["coef", "coef_ci_lower", "coef_ci_upper"]].to_numpy(dtype=float)
+    ratio_vals = score[["exp_coef", "exp_coef_ci_lower", "exp_coef_ci_upper"]].to_numpy(dtype=float)
+
+    if score_scale == 2e-3:
+        assert abs(coef_vals[0]) > 500.0
+    else:
+        assert coef_vals[1] < -500.0
+        assert coef_vals[2] > 500.0
+    with np.errstate(over="ignore", under="ignore"):
+        expected = np.exp(coef_vals)
+    np.testing.assert_allclose(ratio_vals, expected, rtol=1e-12, atol=0.0)
+    assert ratio_vals[1] <= ratio_vals[0] <= ratio_vals[2]
 
 
 # --- 4. Degeneracy contract: rank deficiency, complete separation, unsupported cells -------------

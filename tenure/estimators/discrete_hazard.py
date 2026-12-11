@@ -1035,10 +1035,10 @@ class DiscreteHazard:
 
         self.params_ = pd.Series(sol["beta"], index=feature_names, name="coef")
         self.cov_ = pd.DataFrame(sol["cov"], index=feature_names, columns=feature_names)
-        with np.errstate(over="ignore"):
-            exp_coef = np.exp(np.clip(sol["beta"], -500.0, 500.0))
-            exp_ci_lower = np.exp(np.clip(sol["ci_lower"], -500.0, 500.0))
-            exp_ci_upper = np.exp(np.clip(sol["ci_upper"], -500.0, 500.0))
+        with np.errstate(over="ignore", under="ignore"):
+            exp_coef = np.exp(sol["beta"])
+            exp_ci_lower = np.exp(sol["ci_lower"])
+            exp_ci_upper = np.exp(sol["ci_upper"])
         self._summary = pd.DataFrame(
             {
                 "covariate": feature_names,

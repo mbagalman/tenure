@@ -147,6 +147,37 @@ def test_churn_risk_scores_forward_past_support_returns_nan_and_warns() -> None:
     assert np.isfinite(tbl_cox.loc["veteran_1", "risk_score"])
 
 
+def test_cox_forward_scoring_rejects_mismatched_time_units() -> None:
+    origin = pd.Timestamp("2024-01-01")
+    churn_dates = origin + pd.to_timedelta(np.arange(3, 91, 3), unit="D")
+    data = pd.DataFrame(
+        {
+            "id": range(40),
+            "origin": origin,
+            "churn": [*churn_dates, *([pd.NaT] * 10)],
+            "plan": ["basic", "pro"] * 20,
+        }
+    )
+    design_args = dict(
+        id_col="id",
+        origin_col="origin",
+        churn_date_col="churn",
+        active_as_of="2024-04-30",
+        includes_pre_entry_churners=True,
+        covariate_cols=["plan"],
+    )
+    days = tn.StudyDesign.from_event_dates(data, time_unit="day", **design_args)
+    months = tn.StudyDesign.from_event_dates(data, time_unit="month", **design_args)
+    model = tn.CoxPH().fit(days)
+
+    with pytest.raises(TenureValidationError, match="model was fitted in 'day'.*uses 'month'"):
+        tn.churn_risk_scores(model, months, horizon=30.0, horizon_clock="forward")
+
+    day_scores = tn.churn_risk_scores(model, days, horizon=30.0)
+    month_scores = tn.churn_risk_scores(model, months, horizon=30.0)
+    pd.testing.assert_frame_equal(day_scores.table, month_scores.table)
+
+
 # ---------------------------------------------------------------------------
 # 2. TNR007 k <= 0 renewal alignment with in-window cycle_anchor_col
 # ---------------------------------------------------------------------------

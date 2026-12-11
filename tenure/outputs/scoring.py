@@ -134,7 +134,10 @@ def churn_risk_scores(
         horizon: Scoring horizon in the model's ``time_unit`` (finite and > 0).
         audit_report: Optional :class:`AuditReport` recorded as provenance in metadata.
         horizon_clock: ``"tenure"`` (from signup, default) or ``"forward"`` (forward from each
-            customer's current tenure ``exit_tenure``).
+            customer's current tenure ``exit_tenure``). ``DiscreteHazard`` requires the scoring
+            design's ``time_unit`` to match the model's for both clocks; ``CoxPH`` requires
+            matching ``time_unit`` for ``"forward"`` scoring (``"tenure"`` evaluates ``horizon``
+            on the model's ``time_unit``).
         future_schedule: Optional explicit future cadence switch schedule (``DiscreteHazard``
             only; default ``None`` holds each customer's as-of-scoring cadence constant).
     """
@@ -227,6 +230,12 @@ def churn_risk_scores(
             ".risk_scores() (per-interval risk) or .predict_survival(path) for a covariate path."
         )
     design = design if design is not None else cox.design
+    model_time_unit = cox.design.time_unit
+    if horizon_clock == "forward" and design.time_unit != model_time_unit:
+        raise TenureValidationError(
+            f"time_unit mismatch: model was fitted in {model_time_unit!r} but design "
+            f"uses {design.time_unit!r}."
+        )
     table = design.derive()
     encoded = cox.encode_for_prediction(design)
     if getattr(design, "interval", False):
@@ -261,7 +270,7 @@ def churn_risk_scores(
         n_beyond=n_beyond_support,
         horizon=float(horizon),
         horizon_clock=horizon_clock,
-        time_unit=cox.design.time_unit,
+        time_unit=model_time_unit,
         model_type="CoxPH",
     )
 
@@ -277,7 +286,7 @@ def churn_risk_scores(
     metadata = {
         "horizon": float(horizon),
         "horizon_clock": horizon_clock,
-        "time_unit": cox.design.time_unit,
+        "time_unit": model_time_unit,
         "n_customers": int(len(scores)),
         "n_past_support": int(n_past_support),
         "n_beyond_support": int(n_beyond_support),

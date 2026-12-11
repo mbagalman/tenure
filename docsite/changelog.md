@@ -20,6 +20,15 @@ Audit check IDs (TNR001-TNR007, VAL001-VAL003) are a stable public contract acro
 
 ### Fixed
 
+- **Exact exponentiation on extreme `DiscreteHazard.summary` coefficients and CIs:** Removed the
+  `[-500, 500]` pre-clipping on `exp_coef`, `exp_coef_ci_lower`, and `exp_coef_ci_upper` (under
+  `np.errstate(over="ignore", under="ignore")`), so extreme penalized estimates and Wald bounds
+  report true `exp(x)` (including `0.0` / `inf` on underflow/overflow) and preserve
+  `exp_coef_ci_lower <= exp_coef <= exp_coef_ci_upper`.
+- **`CoxPH` forward scoring rejects mismatched `time_unit`:** `churn_risk_scores(cox, design, ..., horizon_clock="forward")`
+  now raises `TenureValidationError` when `design.time_unit != cox.design.time_unit` instead of
+  silently adding current tenures and horizons on different clocks.
+
 - **Model-specific `TNR005` past-support scoring warning:** `churn_risk_scores(..., horizon_clock="forward")`
   now reports accurately for `CoxPH` that `forward survival_at_horizon is NaN` while `risk_score`
   remains the time-invariant partial hazard (instead of mentioning `DiscreteHazard` `risk_score`).
