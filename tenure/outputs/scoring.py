@@ -43,16 +43,25 @@ def _warn_scoring_support(
     horizon: float,
     horizon_clock: str,
     time_unit: str,
+    model_type: str,
 ) -> None:
     if n_past == 0 and n_beyond == 0:
         return
     parts: list[str] = []
     if n_past > 0:
-        parts.append(
-            f"{n_past} of {n_total} customer(s) already have current tenure at or beyond the "
-            "fitted model's supported tenure, so their forward survival_at_horizon (and "
-            "DiscreteHazard risk_score) is NaN rather than an extrapolated 1.0 / 0.0"
-        )
+        if model_type == "DiscreteHazard":
+            parts.append(
+                f"{n_past} of {n_total} customer(s) already have current tenure at or beyond the "
+                "fitted model's supported tenure, so their forward survival_at_horizon and "
+                "risk_score are NaN rather than an extrapolated 1.0 / 0.0"
+            )
+        else:
+            parts.append(
+                f"{n_past} of {n_total} customer(s) already have current tenure at or beyond the "
+                "fitted model's supported tenure, so their forward survival_at_horizon is NaN "
+                "rather than an extrapolated 1.0 (risk_score remains the time-invariant partial "
+                "hazard)"
+            )
     if n_beyond > 0:
         if horizon_clock == "forward":
             parts.append(
@@ -183,6 +192,7 @@ def churn_risk_scores(
             horizon=float(horizon),
             horizon_clock=horizon_clock,
             time_unit=cox.design.time_unit,
+            model_type="DiscreteHazard",
         )
         risk_score = 1.0 - survival_at_horizon
 
@@ -252,6 +262,7 @@ def churn_risk_scores(
         horizon=float(horizon),
         horizon_clock=horizon_clock,
         time_unit=cox.design.time_unit,
+        model_type="CoxPH",
     )
 
     scores = pd.DataFrame(

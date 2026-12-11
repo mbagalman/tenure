@@ -118,8 +118,9 @@ def test_churn_risk_scores_forward_past_support_returns_nan_and_warns() -> None:
         covariate_cols=["plan"],
     )
 
-    with pytest.warns(UserWarning, match="TNR005"):
+    with pytest.warns(UserWarning, match="survival_at_horizon and risk_score are NaN") as rec_dh:
         sc_dh = tn.churn_risk_scores(dh, d_score, horizon=90.0, horizon_clock="forward")
+    assert any("TNR005" in str(w.message) for w in rec_dh)
     tbl_dh = sc_dh.table.set_index("id")
     assert sc_dh.metadata["n_past_support"] == 2
     # Young customers have finite risk; veterans past support MUST be NaN (never 0.0!)
@@ -132,8 +133,11 @@ def test_churn_risk_scores_forward_past_support_returns_nan_and_warns() -> None:
     assert np.isnan(tbl_dh.loc["veteran_1", "risk_percentile"])
     assert np.isnan(tbl_dh.loc["veteran_2", "risk_score"])
 
-    with pytest.warns(UserWarning, match="TNR005"):
+    with pytest.warns(UserWarning, match="time-invariant partial hazard") as rec_cox:
         sc_cox = tn.churn_risk_scores(cox, d_score, horizon=90.0, horizon_clock="forward")
+    cox_msgs = [str(w.message) for w in rec_cox]
+    assert any("TNR005" in m and "forward survival_at_horizon is NaN" in m for m in cox_msgs)
+    assert all("DiscreteHazard" not in m for m in cox_msgs)
     tbl_cox = sc_cox.table.set_index("id")
     assert sc_cox.metadata["n_past_support"] == 2
     assert np.isfinite(tbl_cox.loc["young_1", "survival_at_horizon"])
@@ -243,6 +247,8 @@ def test_tnr004_skips_continuous_numeric_covariates_and_scales_delta_by_time_uni
 
     # Genuine categorical immortal-time covariate MUST still trigger in time_unit="month" too!
     df["vip_after_2mo"] = np.where(durations >= 75, "vip", "regular")
+    # Float-coded discrete indicator (e.g., 0.0/1.0 float64 after dropna()) must also be caught.
+    df["vip_float_code"] = np.where(durations >= 75, 1.0, 0.0).astype(float)
     design_mo = tn.StudyDesign.from_event_dates(
         df,
         id_col="id",
@@ -251,13 +257,21 @@ def test_tnr004_skips_continuous_numeric_covariates_and_scales_delta_by_time_uni
         active_as_of=snap,
         includes_pre_entry_churners=True,
         time_unit="month",
-        covariate_cols=["vip_after_2mo"],
+        covariate_cols=["vip_after_2mo", "vip_float_code", "premium"],
     )
     rep_mo = tn.audit(design_mo)
     tnr004_mo = next(r for r in rep_mo.results if r.check_id == "TNR004")
     assert tnr004_mo.status is Status.WARN
     assert "vip_after_2mo" in tnr004_mo.details["covariates"]
+    assert "vip_float_code" in tnr004_mo.details["covariates"]
+    assert "premium" not in tnr004_mo.details["covariates"]
     assert "v0.3" not in tnr004_mo.remediation
+
+    # Verify nullable float integer codes vs fractional floats directly on the helper.
+    from tenure.audit.checks.tnr004_immortal_time import ImmortalTimeCheck
+
+    assert not ImmortalTimeCheck._is_continuous_numeric(pd.Series([0.0, 1.0, np.nan]))
+    assert ImmortalTimeCheck._is_continuous_numeric(pd.Series([499.99, 199.99, np.nan]))
 
 
 # ---------------------------------------------------------------------------
@@ -450,21 +464,35 @@ def test_coxph_summary_and_direct_baseline_scoring_parity() -> None:
         assert list(s.columns) == [
             "covariate",
             "coef",
-            "hazard_ratio",
             "se",
             "z",
             "p_value",
-            "ci_lower",
-            "ci_upper",
+            "coef_ci_lower",
+            "coef_ci_upper",
+            "hazard_ratio",
+            "hazard_ratio_ci_lower",
+            "hazard_ratio_ci_upper",
         ]
         assert np.allclose(s["coef"].to_numpy(), cox.fitter.params_.to_numpy(), atol=1e-12)
         assert np.allclose(s["hazard_ratio"].to_numpy(), np.exp(s["coef"].to_numpy()), atol=1e-12)
         assert np.allclose(
-            s["ci_lower"].to_numpy(), cox.fitter.confidence_intervals_.iloc[:, 0].to_numpy()
+            s["coef_ci_lower"].to_numpy(), cox.fitter.confidence_intervals_.iloc[:, 0].to_numpy()
         )
         assert np.allclose(
-            s["ci_upper"].to_numpy(), cox.fitter.confidence_intervals_.iloc[:, 1].to_numpy()
+            s["coef_ci_upper"].to_numpy(), cox.fitter.confidence_intervals_.iloc[:, 1].to_numpy()
         )
+        assert np.allclose(
+            s["hazard_ratio_ci_lower"].to_numpy(),
+            np.exp(s["coef_ci_lower"].to_numpy()),
+            atol=1e-12,
+        )
+        assert np.allclose(
+            s["hazard_ratio_ci_upper"].to_numpy(),
+            np.exp(s["coef_ci_upper"].to_numpy()),
+            atol=1e-12,
+        )
+        assert (s["hazard_ratio_ci_lower"] <= s["hazard_ratio"]).all()
+        assert (s["hazard_ratio"] <= s["hazard_ratio_ci_upper"]).all()
 
         # Verify direct baseline scoring matches full predict_survival_aligned to 1e-12!
         enc = cox.encode_for_prediction(design)

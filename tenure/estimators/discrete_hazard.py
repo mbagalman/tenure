@@ -699,7 +699,13 @@ class DiscreteHazard:
 
     @property
     def summary(self) -> pd.DataFrame:
-        """Tidy coefficient table (covariate, coef, exp_coef, se, z, p_value, CI bounds)."""
+        """Tidy coefficient table with Wald CIs on both the linear-predictor and ratio scales.
+
+        Columns: ``covariate``, ``coef``, ``se``, ``z``, ``p_value``,
+        ``coef_ci_lower``, ``coef_ci_upper`` (``1 - alpha`` Wald bounds on ``coef``),
+        ``exp_coef`` (hazard ratio for ``cloglog``; odds ratio for ``logit``),
+        ``exp_coef_ci_lower``, ``exp_coef_ci_upper`` (``exp`` of the coefficient CI bounds).
+        """
         self._require_fitted()
         return self._summary.copy()  # type: ignore[union-attr]
 
@@ -1031,16 +1037,20 @@ class DiscreteHazard:
         self.cov_ = pd.DataFrame(sol["cov"], index=feature_names, columns=feature_names)
         with np.errstate(over="ignore"):
             exp_coef = np.exp(np.clip(sol["beta"], -500.0, 500.0))
+            exp_ci_lower = np.exp(np.clip(sol["ci_lower"], -500.0, 500.0))
+            exp_ci_upper = np.exp(np.clip(sol["ci_upper"], -500.0, 500.0))
         self._summary = pd.DataFrame(
             {
                 "covariate": feature_names,
                 "coef": sol["beta"],
-                "exp_coef": exp_coef,
                 "se": sol["se"],
                 "z": sol["z"],
                 "p_value": sol["p_value"],
-                "ci_lower": sol["ci_lower"],
-                "ci_upper": sol["ci_upper"],
+                "coef_ci_lower": sol["ci_lower"],
+                "coef_ci_upper": sol["ci_upper"],
+                "exp_coef": exp_coef,
+                "exp_coef_ci_lower": exp_ci_lower,
+                "exp_coef_ci_upper": exp_ci_upper,
             }
         )
         self.log_likelihood_ = float(sol["log_likelihood"])

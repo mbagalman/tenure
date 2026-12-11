@@ -400,24 +400,33 @@ class CoxPH:
 
     @property
     def summary(self) -> pd.DataFrame:
-        """Backend-neutral tidy coefficient table.
+        """Backend-neutral tidy coefficient table with Wald CIs on both scales.
 
-        Columns: ``covariate``, ``coef``, ``hazard_ratio`` (``exp(coef)``), ``se``, ``z``,
-        ``p_value``, ``ci_lower``, ``ci_upper`` (at ``1 - alpha``).
+        Columns: ``covariate``, ``coef``, ``se``, ``z``, ``p_value``,
+        ``coef_ci_lower``, ``coef_ci_upper`` (``1 - alpha`` Wald bounds on ``coef``),
+        ``hazard_ratio`` (``exp(coef)``), ``hazard_ratio_ci_lower``,
+        ``hazard_ratio_ci_upper`` (``exp`` of the coefficient CI bounds).
         """
         self._require_fitted()
         s = self._fitter.summary
         ci = self._fitter.confidence_intervals_
+        coef_ci_lower = ci.iloc[:, 0].to_numpy(dtype=float)
+        coef_ci_upper = ci.iloc[:, 1].to_numpy(dtype=float)
+        with np.errstate(over="ignore"):
+            hr_ci_lower = np.exp(coef_ci_lower)
+            hr_ci_upper = np.exp(coef_ci_upper)
         return pd.DataFrame(
             {
                 "covariate": [str(i) for i in s.index],
                 "coef": s["coef"].to_numpy(dtype=float),
-                "hazard_ratio": s["exp(coef)"].to_numpy(dtype=float),
                 "se": s["se(coef)"].to_numpy(dtype=float),
                 "z": s["z"].to_numpy(dtype=float),
                 "p_value": s["p"].to_numpy(dtype=float),
-                "ci_lower": ci.iloc[:, 0].to_numpy(dtype=float),
-                "ci_upper": ci.iloc[:, 1].to_numpy(dtype=float),
+                "coef_ci_lower": coef_ci_lower,
+                "coef_ci_upper": coef_ci_upper,
+                "hazard_ratio": s["exp(coef)"].to_numpy(dtype=float),
+                "hazard_ratio_ci_lower": hr_ci_lower,
+                "hazard_ratio_ci_upper": hr_ci_upper,
             }
         )
 

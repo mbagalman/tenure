@@ -358,7 +358,29 @@ def test_partial_exposure_matches_bfgs_and_hand_likelihood(link: str, penalizer:
     H_num = 0.5 * (H_num + H_num.T)
     se_oracle = np.sqrt(np.diag(np.linalg.inv(H_num)))
     np.testing.assert_allclose(model.summary["se"].to_numpy(), se_oracle, rtol=1e-4, atol=1e-5)
-    assert np.isfinite(model.summary[["coef", "exp_coef", "se", "z", "p_value"]].to_numpy()).all()
+    assert list(model.summary.columns) == [
+        "covariate",
+        "coef",
+        "se",
+        "z",
+        "p_value",
+        "coef_ci_lower",
+        "coef_ci_upper",
+        "exp_coef",
+        "exp_coef_ci_lower",
+        "exp_coef_ci_upper",
+    ]
+    assert np.isfinite(model.summary.drop(columns=["covariate"]).to_numpy()).all()
+    np.testing.assert_allclose(
+        model.summary["exp_coef_ci_lower"].to_numpy(),
+        np.exp(model.summary["coef_ci_lower"].to_numpy()),
+        rtol=1e-12,
+    )
+    np.testing.assert_allclose(
+        model.summary["exp_coef_ci_upper"].to_numpy(),
+        np.exp(model.summary["coef_ci_upper"].to_numpy()),
+        rtol=1e-12,
+    )
 
 
 # --- 4. Degeneracy contract: rank deficiency, complete separation, unsupported cells -------------

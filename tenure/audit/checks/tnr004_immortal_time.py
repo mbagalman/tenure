@@ -98,13 +98,25 @@ class ImmortalTimeCheck(AuditCheck):
 
     @staticmethod
     def _is_continuous_numeric(series: pd.Series) -> bool:
-        """Continuous floats and high-cardinality numeric covariates are not discrete levels."""
+        """Continuous floats and high-cardinality numeric covariates are not discrete levels.
+
+        Integer-valued floats with at most ``_MAX_NUMERIC_LEVELS`` distinct values (e.g. a
+        nullable indicator ``[0.0, 1.0, NaN]`` or float-coded plan factor ``[1.0, 2.0, 3.0]``)
+        are treated as discrete codes rather than skipped.
+        """
         if pd.api.types.is_bool_dtype(series):
             return False
-        if pd.api.types.is_float_dtype(series):
+        if not pd.api.types.is_numeric_dtype(series):
+            return False
+        if int(series.nunique(dropna=True)) > _MAX_NUMERIC_LEVELS:
             return True
-        if pd.api.types.is_numeric_dtype(series):
-            return int(series.nunique(dropna=True)) > _MAX_NUMERIC_LEVELS
+        if pd.api.types.is_float_dtype(series):
+            vals = series.to_numpy(dtype=float)
+            finite = vals[np.isfinite(vals)]
+            if finite.size == 0:
+                return True
+            if not np.all(finite == np.trunc(finite)):
+                return True
         return False
 
     @staticmethod

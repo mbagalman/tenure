@@ -9,6 +9,25 @@ Audit check IDs (TNR001-TNR007, VAL001-VAL003) are a stable public contract acro
 
 ## [Unreleased]
 
+### Changed
+
+- **Explicit CI scales on `CoxPH.summary` and `DiscreteHazard.summary`:** Renamed `ci_lower` /
+  `ci_upper` to `coef_ci_lower` / `coef_ci_upper` and added exponentiated confidence bounds
+  (`hazard_ratio_ci_lower` / `hazard_ratio_ci_upper` on `CoxPH.summary`; `exp_coef_ci_lower` /
+  `exp_coef_ci_upper` on `DiscreteHazard.summary`, where `exp_coef` is a hazard ratio under
+  `cloglog` and an odds ratio under `logit`) so coefficient-scale bounds can no longer be misread
+  against ratio estimates.
+
+### Fixed
+
+- **Model-specific `TNR005` past-support scoring warning:** `churn_risk_scores(..., horizon_clock="forward")`
+  now reports accurately for `CoxPH` that `forward survival_at_horizon is NaN` while `risk_score`
+  remains the time-invariant partial hazard (instead of mentioning `DiscreteHazard` `risk_score`).
+- **`TNR004` now checks low-cardinality integer-valued float codes** (such as nullable `0.0`/`1.0`/
+  `NaN` indicators or float-coded plan factors with `<= 20` distinct integer values), while still
+  skipping fractional floats (e.g. repeated prices like `499.99`) and high-cardinality numeric
+  covariates.
+
 ## [0.9.6] -- 2026-12-10
 
 Real-data hardening, scaling, and the T-04 real-data proof page from stress-testing Tenure against
