@@ -28,7 +28,14 @@ import numpy as np
 import pandas as pd
 from scipy.stats import binomtest
 
-from tenure._billing import add_calendar_months, next_renewal_after, renewal_dates_in_window
+from tenure._billing import (
+    add_calendar_months,
+    add_calendar_months_days,
+    bracket_renewal_steps,
+    decompose_timestamps,
+    next_renewal_after,
+    renewal_dates_in_window,
+)
 from tenure._frame import ENTRY, EVENT, EXIT, ORIGIN, unit_factor
 from tenure.audit.base import AuditCheck
 from tenure.audit.registry import register
@@ -128,18 +135,19 @@ def _nearest_renewal_offset_days(
     e_date: pd.Timestamp,
 ) -> float | None:
     """Signed offset ``(e_date - r)`` in days to the nearest scheduled renewal ``r > s_date``
-    (or ``r`` closest to ``e_date`` within the observed spell)."""
+    (or ``r`` closest to ``e_date`` within the observed spell). Works whether ``anchor`` is before,
+    inside, or after ``(s_date, e_date]`` (including ``k <= 0`` when ``cycle_anchor_col`` is a
+    renewal date inside or after the observation window)."""
     # Find largest renewal <= e_date and smallest renewal > e_date
     nxt = next_renewal_after(anchor, c_months, e_date)
-    # Walk back one cycle from nxt to get the renewal at or before e_date
     month_diff = (nxt.year - anchor.year) * 12 + (nxt.month - anchor.month)
     k_prev = month_diff // c_months - 1
-    prev_r = add_calendar_months(anchor, k_prev * c_months) if k_prev >= 1 else None
-    while prev_r is not None and prev_r > e_date and k_prev > 1:
+    prev_r = add_calendar_months(anchor, k_prev * c_months)
+    while prev_r > e_date:
         k_prev -= 1
         prev_r = add_calendar_months(anchor, k_prev * c_months)
 
-    cand_prev = prev_r if (prev_r is not None and prev_r > s_date) else None
+    cand_prev = prev_r if prev_r > s_date else None
     cand_next = nxt if nxt > s_date else None
     if cand_prev is None and cand_next is None:
         return None
@@ -149,6 +157,82 @@ def _nearest_renewal_offset_days(
         return d_prev if abs(d_prev) <= abs(d_next) else d_next
     chosen = cand_prev if cand_prev is not None else cand_next
     return (e_date - chosen).total_seconds() / 86400.0
+
+
+def _vectorized_boundary_overlap_days(
+    a_year: np.ndarray,
+    a_month: np.ndarray,
+    a_day: np.ndarray,
+    a_tod: np.ndarray,
+    c_months: np.ndarray,
+    s_days: np.ndarray,
+    e_days: np.ndarray,
+    *,
+    shift_days: int = 0,
+    half_width_days: int = 2,
+) -> float:
+    """Vectorized exact total overlap (in days) across all rows between ``(s_days, e_days]`` and
+    disjoint shifted renewal windows ``[r(k) + shift - w_half, r(k) + shift + w_half]``.
+
+    Because ``c_months >= 1`` (minimum spacing 28 days) and ``2 * w_half <= 7 < 28``, consecutive
+    windows never overlap and every interior renewal ``k_first < k < k_last`` lies strictly inside
+    ``(s_days, e_days)``, giving exact ``O(1)`` time per subject regardless of tenure span.
+    """
+    if len(s_days) == 0:
+        return 0.0
+    w_half = float(half_width_days) + 0.5
+    shift = float(shift_days)
+    k_first = bracket_renewal_steps(
+        a_year, a_month, a_day, a_tod, c_months, s_days - shift - w_half, find="first_gt"
+    )
+    k_last = bracket_renewal_steps(
+        a_year, a_month, a_day, a_tod, c_months, e_days - shift + w_half, find="last_lt"
+    )
+    has_any = k_last >= k_first
+    if not np.any(has_any):
+        return 0.0
+
+    r_first = add_calendar_months_days(a_year, a_month, a_day, a_tod, k_first * c_months) + shift
+    ov_first = np.maximum(
+        0.0, np.minimum(e_days, r_first + w_half) - np.maximum(s_days, r_first - w_half)
+    )
+    total = np.where(has_any, ov_first, 0.0)
+
+    has_multi = k_last > k_first
+    if np.any(has_multi):
+        r_last = add_calendar_months_days(a_year, a_month, a_day, a_tod, k_last * c_months) + shift
+        ov_last = np.maximum(
+            0.0, np.minimum(e_days, r_last + w_half) - np.maximum(s_days, r_last - w_half)
+        )
+        n_interior = np.maximum(k_last - k_first - 1, 0).astype(np.float64)
+        total = total + np.where(has_multi, ov_last + n_interior * (2.0 * w_half), 0.0)
+    return float(np.sum(total))
+
+
+def _vectorized_nearest_offsets(
+    a_year: np.ndarray,
+    a_month: np.ndarray,
+    a_day: np.ndarray,
+    a_tod: np.ndarray,
+    c_months: np.ndarray,
+    s_days: np.ndarray,
+    e_days: np.ndarray,
+) -> tuple[np.ndarray, np.ndarray]:
+    """Vectorized signed offset ``(e_days - r)`` to nearest renewal ``r > s_days`` (allowing
+    ``k <= 0`` when ``anchor`` lies inside or after the observation window)."""
+    k_prev = bracket_renewal_steps(a_year, a_month, a_day, a_tod, c_months, e_days, find="last_le")
+    prev_r = add_calendar_months_days(a_year, a_month, a_day, a_tod, k_prev * c_months)
+    nxt_r = add_calendar_months_days(a_year, a_month, a_day, a_tod, (k_prev + 1) * c_months)
+
+    prev_ok = prev_r > s_days
+    nxt_ok = nxt_r > s_days
+    valid = prev_ok | nxt_ok
+
+    d_prev = e_days - prev_r  # >= 0
+    d_next = e_days - nxt_r  # < 0
+    use_prev = prev_ok & (~nxt_ok | (np.abs(d_prev) <= np.abs(d_next)))
+    offsets = np.where(use_prev, d_prev, d_next)
+    return offsets, valid
 
 
 def evaluate_billing_cycle_alignment(design) -> dict:
@@ -206,29 +290,44 @@ def _evaluate_undeclared(
 ) -> dict:
     """Mode 1: no billing_cycle_col declared -- test for periodic monthly-multiple clustering
     above exact exposure-weighted expectation."""
-    total_days = 0.0
-    boundary_days = 0.0
-    n_opps = 0
-    n_boundary_events = 0
-    n_eval_events = 0
+    o_year, o_month, o_day, o_tod, _ = decompose_timestamps(origins)
+    _, _, _, _, s_days = decompose_timestamps(s_dates)
+    _, _, _, _, e_days = decompose_timestamps(e_dates)
 
-    for i in range(len(events)):
-        o = origins.iat[i]
-        s = s_dates.iat[i]
-        e = e_dates.iat[i]
-        if e <= s:
-            continue
-        dur_d = (e - s).total_seconds() / 86400.0
-        total_days += dur_d
-        boundary_days += _interval_boundary_overlap_days(
-            o, 1, s, e, shift_days=0, half_width_days=_UNDECLARED_TOL_DAYS
+    pos = e_days > s_days
+    if not np.any(pos):
+        return {
+            "status": "not_evaluated",
+            "reason": "too_few_opportunities",
+            "n_events": n_events,
+            "n_opportunities": 0,
+        }
+
+    oy = o_year[pos]
+    om = o_month[pos]
+    od = o_day[pos]
+    ot = o_tod[pos]
+    sd = s_days[pos]
+    ed = e_days[pos]
+    ev = events[pos] == 1
+    ones = np.ones(len(sd), dtype=np.int64)
+
+    total_days = float(np.sum(ed - sd))
+    boundary_days = _vectorized_boundary_overlap_days(
+        oy, om, od, ot, ones, sd, ed, shift_days=0, half_width_days=_UNDECLARED_TOL_DAYS
+    )
+    k_lo = bracket_renewal_steps(oy, om, od, ot, ones, sd, find="first_gt")
+    k_hi = bracket_renewal_steps(oy, om, od, ot, ones, ed, find="last_le")
+    n_opps = int(np.sum(np.maximum(0, k_hi - k_lo + 1)))
+
+    n_eval_events = int(np.sum(ev))
+    if n_eval_events > 0:
+        offsets, valid = _vectorized_nearest_offsets(
+            oy[ev], om[ev], od[ev], ot[ev], ones[ev], sd[ev], ed[ev]
         )
-        n_opps += len(renewal_dates_in_window(o, 1, s, e, include_start=False, include_end=True))
-        if events[i] == 1:
-            n_eval_events += 1
-            off = _nearest_renewal_offset_days(o, 1, s, e)
-            if off is not None and abs(off) <= _UNDECLARED_TOL_DAYS + 1e-6:
-                n_boundary_events += 1
+        n_boundary_events = int(np.sum(valid & (np.abs(offsets) <= _UNDECLARED_TOL_DAYS + 1e-6)))
+    else:
+        n_boundary_events = 0
 
     if n_opps < _MIN_OPPORTUNITIES or total_days <= 0.0 or n_eval_events < _MIN_EVENTS:
         return {
@@ -275,40 +374,50 @@ def _evaluate_declared(
         if (cycle_anchor_col is not None and cycle_anchor_col in table.columns)
         else pd.to_datetime(table[ORIGIN])
     )
-    cycles = table[billing_cycle_col].astype(str).to_numpy()
+    c_months_all = (
+        table[billing_cycle_col].astype(str).map(cycle_months_map).to_numpy(dtype=np.int64)
+    )
 
-    n_opps = 0
-    total_days = 0.0
-    n_renewal_events = 0
-    n_off_cycle_events = 0
-    offsets: list[float] = []
-    row_meta: list[tuple[pd.Timestamp, int, pd.Timestamp, pd.Timestamp]] = []
+    a_year, a_month, a_day, a_tod, _ = decompose_timestamps(anchors)
+    _, _, _, _, s_days = decompose_timestamps(s_dates)
+    _, _, _, _, e_days = decompose_timestamps(e_dates)
 
-    for i in range(len(events)):
-        s = s_dates.iat[i]
-        e = e_dates.iat[i]
-        if e <= s:
-            continue
-        anc = anchors.iat[i]
-        c_mo = int(cycle_months_map[cycles[i]])
-        dur_d = (e - s).total_seconds() / 86400.0
-        total_days += dur_d
-        n_opps += len(
-            renewal_dates_in_window(anc, c_mo, s, e, include_start=False, include_end=True)
+    pos = e_days > s_days
+    if not np.any(pos):
+        return {
+            "status": "not_evaluated",
+            "reason": "too_few_opportunities",
+            "n_events": n_events,
+            "n_opportunities": 0,
+        }
+
+    ay = a_year[pos]
+    am = a_month[pos]
+    ad = a_day[pos]
+    at = a_tod[pos]
+    cm = c_months_all[pos]
+    sd = s_days[pos]
+    ed = e_days[pos]
+    ev = events[pos] == 1
+
+    total_days = float(np.sum(ed - sd))
+    k_lo = bracket_renewal_steps(ay, am, ad, at, cm, sd, find="first_gt")
+    k_hi = bracket_renewal_steps(ay, am, ad, at, cm, ed, find="last_le")
+    n_opps = int(np.sum(np.maximum(0, k_hi - k_lo + 1)))
+
+    n_eval_events = int(np.sum(ev))
+    if n_eval_events > 0:
+        offsets_all, valid = _vectorized_nearest_offsets(
+            ay[ev], am[ev], ad[ev], at[ev], cm[ev], sd[ev], ed[ev]
         )
-        row_meta.append((anc, c_mo, s, e))
-        if events[i] == 1:
-            off = _nearest_renewal_offset_days(anc, c_mo, s, e)
-            if off is not None:
-                offsets.append(off)
-                if abs(off) <= _DECLARED_TOL_DAYS + 1e-6:
-                    n_renewal_events += 1
-                else:
-                    n_off_cycle_events += 1
-            else:
-                n_off_cycle_events += 1
+        off_arr = offsets_all[valid]
+        n_renewal_events = int(np.sum(np.abs(off_arr) <= _DECLARED_TOL_DAYS + 1e-6))
+        n_off_cycle_events = n_eval_events - n_renewal_events
+    else:
+        off_arr = np.empty(0, dtype=float)
+        n_renewal_events = 0
+        n_off_cycle_events = 0
 
-    n_eval_events = n_renewal_events + n_off_cycle_events
     if n_opps < _MIN_OPPORTUNITIES or total_days <= 0.0 or n_eval_events < _MIN_EVENTS:
         return {
             "status": "not_evaluated",
@@ -319,7 +428,6 @@ def _evaluate_declared(
 
     # Check whether churns cluster at a systematic non-zero day shift (4..11 days before/after
     # declared renewal) more strongly than at delta == 0 (e.g. billing/grace lag or wrong anchor).
-    off_arr = np.asarray(offsets, dtype=float)
     best_shift: int | None = None
     best_shifted_count = 0
     best_p = 1.0
@@ -343,11 +451,16 @@ def _evaluate_declared(
                 best_shift = shift
 
         if best_shift is not None and best_shifted_count > n_renewal_events:
-            shifted_days = sum(
-                _interval_boundary_overlap_days(
-                    anc, c_mo, s, e, shift_days=best_shift, half_width_days=_SHIFT_HALF_WIDTH
-                )
-                for anc, c_mo, s, e in row_meta
+            shifted_days = _vectorized_boundary_overlap_days(
+                ay,
+                am,
+                ad,
+                at,
+                cm,
+                sd,
+                ed,
+                shift_days=best_shift,
+                half_width_days=_SHIFT_HALF_WIDTH,
             )
             p_exp_shift = float(np.clip(shifted_days / total_days, 1e-6, 1.0 - 1e-6))
             best_lift = (best_shifted_count / n_eval_events) / p_exp_shift

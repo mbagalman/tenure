@@ -92,9 +92,10 @@ def expected_churns_before_first(design) -> dict | None:
         "p_value": float(np.exp(-expected)),
         "n_active_before": int(table.loc[before, ID].nunique()),
         "n_events": n_events,
-        # Every row exits on the first churn date: the calendar was reconstructed from one
-        # snapshot (e.g. tenure + a churn flag), so "when" carries no information of its own.
-        "single_exit_date": bool(np.all(np.abs(exit_days - first_day) < 1e-6)),
+        # Every recorded churn falls on the first churn date: the calendar looks reconstructed
+        # from a single snapshot (including interval tables whose churns all land on one date),
+        # so "when" carries no information of its own.
+        "single_exit_date": bool(np.all(np.abs(exit_days[event == 1] - first_day) < 1e-6)),
     }
 
 
@@ -140,10 +141,10 @@ class EventHistoryGapCheck(AuditCheck):
         )
         if stat["single_exit_date"]:
             message += (
-                f" Every exit in this table falls on {first}, so the dates look reconstructed "
-                "from a single snapshot. Either the churn label covers only a recent window "
-                "(earlier churners are missing, and retention/LTV is biased upward), or real "
-                "churn dates were never recorded; the data cannot say which."
+                f" Every recorded churn in this table falls on {first}, so the dates look "
+                "reconstructed from a single snapshot. Either the churn label covers only a "
+                "recent window (earlier churners are missing, and retention/LTV is biased upward), "
+                "or real churn dates were never recorded; the data cannot say which."
             )
             remediation = (
                 "Find out from the data's source what the churn label covers. If it means "
@@ -157,11 +158,14 @@ class EventHistoryGapCheck(AuditCheck):
                 f" That is the footprint of churn records that begin around {first}: earlier "
                 "churners are missing, and retention/LTV is biased upward."
             )
+            day_before = (pd.Timestamp(first) - pd.to_timedelta(1, unit="D")).date()
             remediation = (
                 f"Find out when churn recording really began. If it was around {first}, pass "
-                f"event_observed_from={str(first)!r} (and analysis_start) so earlier signups "
-                "enter the risk set when observation began. If churn genuinely could not happen "
-                f"before {first} (e.g. no cancellations allowed), delayed entry from that date "
+                f"event_observed_from={str(first)!r} (or {str(day_before)!r} if churns occurred "
+                f"on {first} itself, since delayed-entry risk sets are left-open (entry, exit]) "
+                "along with analysis_start so earlier signups enter the risk set when "
+                "observation began. If churn genuinely could not happen before "
+                f"{first} (e.g. no cancellations allowed), delayed entry from that date "
                 "is still the correct design."
             )
         if attested and stat["single_exit_date"]:

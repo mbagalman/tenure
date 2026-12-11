@@ -23,6 +23,7 @@ Key guarantees (DB-4, Canonical Renewal-Timestamp Rule):
 
 from __future__ import annotations
 
+import math
 import warnings
 from collections.abc import Mapping, Sequence
 from typing import Any
@@ -30,11 +31,14 @@ from typing import Any
 import numpy as np
 import pandas as pd
 from lifelines import KaplanMeierFitter
-from scipy import linalg, stats
+from scipy import linalg, sparse, stats
 from scipy.special import expit
 
 from tenure._billing import (
     DEFAULT_CYCLE_MONTHS,
+    add_calendar_months_days,
+    bracket_renewal_steps,
+    decompose_timestamps,
     renewal_dates_in_window,
 )
 from tenure._frame import (
@@ -45,7 +49,6 @@ from tenure._frame import (
 )
 from tenure.estimators._person_period import (
     PersonPeriodTable,
-    _period_boundary,
     discrete_log_likelihood,
     expand_person_period,
     row_hazard,
@@ -235,9 +238,94 @@ def _score_and_weight(
     return u, w
 
 
+class _DesignMatrix:
+    """Compact design-matrix operator supporting both dense ``X`` and block-structured
+    ``[D_period | Z]`` (one-hot period indicators + dense covariates) without allocating an
+    ``(N x P)`` dense matrix for high-period models.
+    """
+
+    def __init__(
+        self,
+        *,
+        X: np.ndarray | None = None,
+        p_idx: np.ndarray | None = None,
+        n_periods: int = 0,
+        Z: np.ndarray | None = None,
+    ) -> None:
+        if X is not None:
+            self._dense = True
+            self.X = X
+            self.n, self.p = X.shape
+            self.p_idx = None
+            self.n_periods = 0
+            self.Z = X
+            self._D_t = None
+        else:
+            assert p_idx is not None and Z is not None
+            self._dense = False
+            self.X = None
+            self.p_idx = np.asarray(p_idx, dtype=np.int64)
+            self.n_periods = int(n_periods)
+            self.Z = np.asarray(Z, dtype=float)
+            self.n = len(self.p_idx)
+            self.p = self.n_periods + self.Z.shape[1]
+            # Transpose of one-hot period matrix (P, N) in CSR for fast C matvec/matmul
+            self._D_t = sparse.csr_matrix(
+                (np.ones(self.n, dtype=float), (self.p_idx, np.arange(self.n, dtype=np.int64))),
+                shape=(self.n_periods, self.n),
+            )
+
+    @property
+    def shape(self) -> tuple[int, int]:
+        return (self.n, self.p)
+
+    def matvec(self, beta: np.ndarray) -> np.ndarray:
+        if self._dense:
+            return self.X @ beta  # type: ignore[operator]
+        out = beta[: self.n_periods][self.p_idx]
+        if self.Z.shape[1] > 0:
+            out = out + self.Z @ beta[self.n_periods :]
+        return out
+
+    def rmatvec(self, u: np.ndarray) -> np.ndarray:
+        if self._dense:
+            return self.X.T @ u  # type: ignore[union-attr]
+        g_p = np.asarray(self._D_t @ u, dtype=float)  # type: ignore[operator]
+        if self.Z.shape[1] == 0:
+            return g_p
+        return np.concatenate([g_p, self.Z.T @ u])
+
+    def weighted_gram(self, w: np.ndarray) -> np.ndarray:
+        if self._dense:
+            return (self.X.T * w) @ self.X  # type: ignore[union-attr,operator]
+        P = self.n_periods
+        C = self.Z.shape[1]
+        H = np.zeros((P + C, P + C), dtype=float)
+        H[np.arange(P), np.arange(P)] = np.asarray(self._D_t @ w, dtype=float)  # type: ignore[operator]
+        if C > 0:
+            wZ = self.Z * w[:, None]
+            B = np.asarray(self._D_t @ wZ, dtype=float)  # type: ignore[operator]
+            H[:P, P:] = B
+            H[P:, :P] = B.T
+            H[P:, P:] = self.Z.T @ wZ
+        return H
+
+
+def _scalar_surv_factor(eta: float, exposure: float, link: str) -> float:
+    """Exact ``1 - row_hazard(eta, exposure, 0, link=link)`` for scalar inputs (no array alloc)."""
+    if exposure <= 0.0:
+        return 1.0
+    if link == "cloglog":
+        eta_c = -500.0 if eta < -500.0 else (50.0 if eta > 50.0 else eta)
+        return math.exp(-exposure * math.exp(eta_c))
+    # logit: exp(-e * softplus(eta))
+    sp = eta + math.log1p(math.exp(-eta)) if eta > 0.0 else math.log1p(math.exp(eta))
+    return math.exp(-exposure * sp)
+
+
 def _penalized_nll(
     beta: np.ndarray,
-    X: np.ndarray,
+    mat: _DesignMatrix,
     y: np.ndarray,
     exposure: np.ndarray,
     is_renewal: np.ndarray,
@@ -246,7 +334,7 @@ def _penalized_nll(
     penalizer: float,
     prior_center: np.ndarray,
 ) -> float:
-    eta = X @ beta
+    eta = mat.matvec(beta)
     ll = discrete_log_likelihood(
         y,
         eta,
@@ -261,7 +349,7 @@ def _penalized_nll(
 
 
 def _solve_newton(
-    X: np.ndarray,
+    mat: _DesignMatrix,
     y: np.ndarray,
     exposure: np.ndarray,
     is_renewal: np.ndarray,
@@ -274,7 +362,7 @@ def _solve_newton(
     alpha: float,
 ) -> dict:
     """Damped Newton-Raphson / IRLS solver with Armijo backtracking and degeneracy guards."""
-    n, p = X.shape
+    n, p = mat.shape
     ren_mask = is_renewal == 1
     e_eff = np.where(ren_mask, 1.0, exposure)
     e_eff = np.where((y == 1.0) & (e_eff == 0.0), _ZERO_EXPOSURE_FLOOR, e_eff)
@@ -282,7 +370,7 @@ def _solve_newton(
     beta = prior_center.copy()
     obj = _penalized_nll(
         beta,
-        X,
+        mat,
         y,
         exposure,
         is_renewal,
@@ -296,14 +384,14 @@ def _solve_newton(
 
     for it in range(1, max_iter + 1):
         n_iter = it
-        eta = X @ beta
+        eta = mat.matvec(beta)
         u, w = _score_and_weight(y, eta, e_eff, link=link)
-        grad = -(X.T @ u) + penalizer * (beta - prior_center)
+        grad = -mat.rmatvec(u) + penalizer * (beta - prior_center)
         if np.max(np.abs(grad)) <= tol:
             converged = True
             break
 
-        H = (X.T * w) @ X + penalizer * eye_p
+        H = mat.weighted_gram(w) + penalizer * eye_p
         # Solve H @ delta = -grad via Cholesky with gentle Levenberg-Marquardt damping if needed.
         delta = None
         damp = 0.0
@@ -336,10 +424,6 @@ def _solve_newton(
             slope = float(grad @ delta)
 
         # Armijo backtracking line search on the exact penalized NLL.
-        # Near the float64 optimum (where the true decrease |slope|/2 is smaller than a few ULPs
-        # of obj ~ O(n)), summation rounding can make cand_obj exceed obj by a few ULPs even when
-        # the full Newton step shrinks ||grad||_inf dramatically; accept such a step when
-        # cand_grad_norm < 0.5 * grad_norm (standard Newton quadratic-regime safeguard).
         grad_norm = float(np.max(np.abs(grad)))
         ulp_slack = 64.0 * np.finfo(float).eps * max(abs(obj), 1.0)
         step = 1.0
@@ -350,7 +434,7 @@ def _solve_newton(
             cand = beta + step * delta
             cand_obj = _penalized_nll(
                 cand,
-                X,
+                mat,
                 y,
                 exposure,
                 is_renewal,
@@ -365,8 +449,8 @@ def _solve_newton(
                     accepted = True
                     break
                 if step == 1.0 and cand_obj <= obj + ulp_slack:
-                    u_c, _ = _score_and_weight(y, X @ cand, e_eff, link=link)
-                    g_c = -(X.T @ u_c) + penalizer * (cand - prior_center)
+                    u_c, _ = _score_and_weight(y, mat.matvec(cand), e_eff, link=link)
+                    g_c = -mat.rmatvec(u_c) + penalizer * (cand - prior_center)
                     if float(np.max(np.abs(g_c))) < 0.5 * grad_norm:
                         beta_new = cand
                         obj_new = cand_obj
@@ -396,9 +480,9 @@ def _solve_newton(
             )
 
         if step_norm <= tol:
-            eta_chk = X @ beta
+            eta_chk = mat.matvec(beta)
             u_chk, _ = _score_and_weight(y, eta_chk, e_eff, link=link)
-            grad_chk = -(X.T @ u_chk) + penalizer * (beta - prior_center)
+            grad_chk = -mat.rmatvec(u_chk) + penalizer * (beta - prior_center)
             if float(np.max(np.abs(grad_chk))) <= grad_tol_scaled:
                 converged = True
                 break
@@ -415,11 +499,8 @@ def _solve_newton(
         )
 
     # Final observed Fisher information & Wald inference.
-    eta = X @ beta
+    eta = mat.matvec(beta)
     if penalizer == 0.0:
-        # Albert & Anderson (1984): since every baseline spans the constant vector 1,
-        # strict ordering min(eta[y==1]) > max(eta[y==0]) proves complete separation
-        # (no finite unpenalized MLE exists; scale-invariant across any covariate units).
         ev_mask = y == 1.0
         if ev_mask.any() and (~ev_mask).any():
             if float(np.min(eta[ev_mask])) > float(np.max(eta[~ev_mask])):
@@ -429,7 +510,7 @@ def _solve_newton(
                     "penalizer > 0 (e.g. DiscreteHazard(penalizer=0.01))."
                 )
     _, w = _score_and_weight(y, eta, e_eff, link=link)
-    H = (X.T * w) @ X + penalizer * eye_p
+    H = mat.weighted_gram(w) + penalizer * eye_p
     H = 0.5 * (H + H.T)
     eigs = linalg.eigvalsh(H)
     eig_min = float(eigs[0])
@@ -688,36 +769,88 @@ class DiscreteHazard:
 
         return np.column_stack(cols) if cols else np.empty((n, 0), dtype=float)
 
+    def _build_design_matrix(
+        self,
+        periods: np.ndarray,
+        is_renewal: np.ndarray,
+        billing_cycles: np.ndarray | None,
+        encoded_covs: pd.DataFrame,
+    ) -> _DesignMatrix:
+        """Assemble ``_DesignMatrix`` (block-structured for ``baseline='period'``, else dense)."""
+        if self.baseline != "period":
+            return _DesignMatrix(
+                X=self._build_feature_matrix(periods, is_renewal, billing_cycles, encoded_covs)
+            )
+        n = len(periods)
+        periods_arr = np.asarray(self._periods, dtype=np.int64)
+        p_idx = np.searchsorted(periods_arr, np.asarray(periods, dtype=np.int64))
+        z_cols: list[np.ndarray] = []
+        if self._billing_cycle_col is not None:
+            ren_f = (is_renewal == 1).astype(float)
+            cyc_arr = np.asarray(billing_cycles, dtype=object)
+            if self._has_renewal_term:
+                z_cols.append(ren_f)
+            for lvl in self._cycle_levels[1:]:
+                z_cols.append((cyc_arr == lvl).astype(float))
+            for lvl in self._cycle_interaction_levels:
+                z_cols.append(ren_f * (cyc_arr == lvl).astype(float))
+        if self._encoded_cov_names:
+            aligned = encoded_covs.reindex(columns=self._encoded_cov_names, fill_value=0.0)
+            for col in self._encoded_cov_names:
+                z_cols.append(aligned[col].to_numpy(dtype=float))
+        Z = np.column_stack(z_cols) if z_cols else np.empty((n, 0), dtype=float)
+        return _DesignMatrix(p_idx=p_idx, n_periods=len(self._periods), Z=Z)
+
     def _check_structural_degeneracies(
-        self, X: np.ndarray, y: np.ndarray, periods: np.ndarray
+        self, mat: _DesignMatrix, y: np.ndarray, periods: np.ndarray
     ) -> None:
         """Enforce DB-4 degeneracy contract before running Newton-IRLS."""
-        n, p = X.shape
-        if n < p and self.penalizer == 0.0:
+        if self.penalizer > 0.0:
+            return
+
+        n, p = mat.shape
+        if n < p:
             raise TenureValidationError(
                 f"Design matrix has more parameters ({p}) than active person-period rows ({n}). "
                 "Use a smoother baseline (e.g. baseline='log_period') or set penalizer > 0."
             )
 
-        # Rank deficiency check via SVD + pivoted QR.
-        s = linalg.svdvals(X)
-        tol_rank = max(n, p) * np.finfo(float).eps * (float(s[0]) if s.size else 1.0)
-        rank = int(np.sum(s > tol_rank))
-        if rank < p and self.penalizer == 0.0:
-            _, _, piv = linalg.qr(X, pivoting=True)
-            dep_cols = [self._feature_names[int(i)] for i in piv[rank:]]
-            raise TenureValidationError(
-                f"Design matrix is rank-deficient (rank {rank} < {p} parameters); "
-                f"collinear or constant column(s): {dep_cols}. Drop redundant covariates or "
-                "refit with penalizer > 0 (e.g. DiscreteHazard(penalizer=0.01))."
-            )
+        # Rank deficiency check: use Gram matrix for block-structured high-period models (O(N C^2))
+        # and SVD for compact dense matrices.
+        if mat._dense:
+            s = linalg.svdvals(mat.X)  # type: ignore[arg-type]
+            tol_rank = max(n, p) * np.finfo(float).eps * (float(s[0]) if s.size else 1.0)
+            rank = int(np.sum(s > tol_rank))
+            if rank < p:
+                _, _, piv = linalg.qr(mat.X, pivoting=True)  # type: ignore[arg-type]
+                dep_cols = [self._feature_names[int(i)] for i in piv[rank:]]
+                raise TenureValidationError(
+                    f"Design matrix is rank-deficient (rank {rank} < {p} parameters); "
+                    f"collinear or constant column(s): {dep_cols}. Drop redundant covariates or "
+                    "refit with penalizer > 0 (e.g. DiscreteHazard(penalizer=0.01))."
+                )
+        else:
+            G = mat.weighted_gram(np.ones(n, dtype=float))
+            G = 0.5 * (G + G.T)
+            eigs = linalg.eigvalsh(G)
+            eig_max = float(eigs[-1]) if eigs.size else 1.0
+            tol_g = max(n, p) * np.finfo(float).eps * eig_max * 16.0
+            rank = int(np.sum(eigs > tol_g))
+            if rank < p:
+                _, _, piv = linalg.qr(G, pivoting=True)
+                dep_cols = [self._feature_names[int(i)] for i in piv[rank:]]
+                raise TenureValidationError(
+                    f"Design matrix is rank-deficient (rank {rank} < {p} parameters); "
+                    f"collinear or constant column(s): {dep_cols}. Drop redundant covariates or "
+                    "refit with penalizer > 0 (e.g. DiscreteHazard(penalizer=0.01))."
+                )
 
-        if self.penalizer > 0.0:
-            return
-
-        # Complete-separation check for zero-event / all-event periods and binary indicators.
+        # Complete-separation check for zero-event / all-event periods (O(N) via bincount).
         if self.baseline == "period":
-            zero_periods = [k for k in self._periods if int(y[periods == k].sum()) == 0]
+            assert mat.p_idx is not None
+            per_n = np.bincount(mat.p_idx, minlength=mat.n_periods)
+            per_ev = np.bincount(mat.p_idx, weights=y, minlength=mat.n_periods)
+            zero_periods = [self._periods[i] for i in np.flatnonzero(per_ev == 0)]
             if zero_periods:
                 raise TenureValidationError(
                     f"Complete separation detected: period(s) {zero_periods} have 0 observed "
@@ -725,9 +858,7 @@ class DiscreteHazard:
                     "penalizer > 0 (e.g. DiscreteHazard(penalizer=0.01)) or a smooth baseline "
                     "(baseline='log_period' or 'quadratic')."
                 )
-            full_periods = [
-                k for k in self._periods if int(y[periods == k].sum()) == int((periods == k).sum())
-            ]
+            full_periods = [self._periods[i] for i in np.flatnonzero(per_ev == per_n)]
             if full_periods:
                 raise TenureValidationError(
                     f"Complete separation detected: period(s) {full_periods} have 100% events "
@@ -736,10 +867,12 @@ class DiscreteHazard:
                 )
 
         # Check binary indicator columns (renewal, cadence dummies, interactions, categorical covs).
-        for j, name in enumerate(self._feature_names):
+        offset = mat.n_periods if not mat._dense else 0
+        for j in range(mat.Z.shape[1]):
+            name = self._feature_names[offset + j]
             if name == "intercept" or name.startswith("period_"):
                 continue
-            col = X[:, j]
+            col = mat.Z[:, j]
             uniq = np.unique(col)
             if set(uniq.tolist()).issubset({0.0, 1.0}) and len(uniq) == 2:
                 m1 = col == 1.0
@@ -863,8 +996,8 @@ class DiscreteHazard:
         feature_names.extend(self._encoded_cov_names)
         self._feature_names = feature_names
 
-        X = self._build_feature_matrix(periods, is_renewal, billing_cycles, encoded_covs)
-        self._check_structural_degeneracies(X, y, periods)
+        mat = self._build_design_matrix(periods, is_renewal, billing_cycles, encoded_covs)
+        self._check_structural_degeneracies(mat, y, periods)
 
         # Empirical pooled log-hazard prior center for baseline terms (ridge shrinks sparse
         # periods toward the cohort's empirical rate rather than toward h = 0.5).
@@ -882,7 +1015,7 @@ class DiscreteHazard:
                 prior_center[j] = eta_0
 
         sol = _solve_newton(
-            X,
+            mat,
             y,
             exposure,
             is_renewal,
@@ -1324,20 +1457,239 @@ class DiscreteHazard:
         if req_horizon is not None and (not np.isfinite(req_horizon) or req_horizon <= 0.0):
             raise TenureValidationError(f"horizon must be finite and > 0; got {horizon!r}.")
 
+        n_prof = len(df)
+        n_cov = len(self._encoded_cov_names)
+        if n_cov > 0:
+            cov_mat = encoded_covs.reindex(
+                columns=self._encoded_cov_names, fill_value=0.0
+            ).to_numpy(dtype=float)
+            cov_offsets = cov_mat @ beta[-n_cov:]
+        else:
+            cov_offsets = np.zeros(n_prof, dtype=float)
+
+        # Pre-extract raw origin / anchor / id columns once (avoids per-row df.iloc overhead)
+        row_ids = df["id"].to_numpy() if "id" in df.columns else None
+        orig_col_vals = df[ORIGIN].to_numpy() if (origin is None and ORIGIN in df.columns) else None
+        anc_col_name: str | None = None
+        if cycle_anchor is None:
+            for col in dict.fromkeys(
+                [c for c in (self._cycle_anchor_col, "cycle_anchor") if c is not None]
+            ):
+                if col in df.columns:
+                    anc_col_name = col
+                    break
+        anc_col_vals = df[anc_col_name].to_numpy() if anc_col_name is not None else None
+
+        # Pre-resolve calendar origin & anchor arrays vectorized when columns are present
+        origin_const = pd.Timestamp(origin) if origin is not None else None
+        anchor_const = pd.Timestamp(cycle_anchor) if cycle_anchor is not None else None
+        if origin_const is None and orig_col_vals is not None:
+            orig_dt = pd.to_datetime(pd.Series(orig_col_vals))
+            if self._common_origin is not None and orig_dt.isna().any():
+                orig_dt = orig_dt.fillna(self._common_origin)
+            orig_valid = orig_dt.notna().to_numpy()
+            if np.any(orig_valid):
+                oy_a, om_a, od_a, ot_a, odays_a = decompose_timestamps(
+                    orig_dt.fillna(pd.Timestamp("2000-01-01"))
+                )
+            else:
+                oy_a = om_a = od_a = ot_a = odays_a = None
+        else:
+            orig_dt = None
+            orig_valid = None
+            oy_a = om_a = od_a = ot_a = odays_a = None
+            if origin_const is None and self._common_origin is not None:
+                origin_const = self._common_origin
+
+        if anchor_const is None and anc_col_vals is not None:
+            anc_dt = pd.to_datetime(pd.Series(anc_col_vals))
+            anc_valid = anc_dt.notna().to_numpy()
+            if np.any(anc_valid):
+                ay_a, am_a, ad_a, at_a, _ = decompose_timestamps(
+                    anc_dt.fillna(pd.Timestamp("2000-01-01"))
+                )
+            else:
+                ay_a = am_a = ad_a = at_a = None
+        else:
+            anc_dt = None
+            anc_valid = None
+            ay_a = am_a = ad_a = at_a = None
+
+        if origin_const is not None:
+            oy_c, om_c, od_c, ot_c, odays_c = (
+                int(origin_const.year),
+                int(origin_const.month),
+                int(origin_const.day),
+                (
+                    origin_const.hour * 3600.0
+                    + origin_const.minute * 60.0
+                    + origin_const.second
+                    + origin_const.microsecond * 1e-6
+                )
+                / 86400.0,
+                float(decompose_timestamps(pd.DatetimeIndex([origin_const]))[4][0]),
+            )
+        else:
+            oy_c = om_c = od_c = 0
+            ot_c = odays_c = 0.0
+
+        if anchor_const is not None:
+            ay_c, am_c, ad_c, at_c, _ = (
+                int(anchor_const.year),
+                int(anchor_const.month),
+                int(anchor_const.day),
+                (
+                    anchor_const.hour * 3600.0
+                    + anchor_const.minute * 60.0
+                    + anchor_const.second
+                    + anchor_const.microsecond * 1e-6
+                )
+                / 86400.0,
+                0.0,
+            )
+        else:
+            ay_c = am_c = ad_c = 0
+            at_c = 0.0
+
+        # Cache baseline+cadence linear predictors per (cadence, max_k) — independent of user covs!
+        base_eta_cache: dict[
+            tuple[str | None, int], tuple[np.ndarray, np.ndarray | None, bool]
+        ] = {}
+        periods_set = set(self._periods)
+
+        def _get_base_etas(
+            vc: str | None, ks_arr: np.ndarray
+        ) -> tuple[np.ndarray, np.ndarray | None, bool]:
+            key = (vc, len(ks_arr))
+            cached = base_eta_cache.get(key)
+            if cached is not None:
+                return cached
+            ren_sup = (
+                self._billing_cycle_col is not None
+                and self._has_renewal_term
+                and (
+                    not self.include_cycle_interactions
+                    or self._cycle_observed_renewal.get(vc, False)  # type: ignore[arg-type]
+                )
+            )
+            unobs_ren = (
+                self._billing_cycle_col is not None
+                and self._has_renewal_term
+                and self.include_cycle_interactions
+                and not self._cycle_observed_renewal.get(vc, False)  # type: ignore[arg-type]
+            )
+            if len(ks_arr) == 0:
+                res = (
+                    np.empty(0, dtype=float),
+                    np.empty(0, dtype=float) if ren_sup else None,
+                    unobs_ren,
+                )
+                base_eta_cache[key] = res
+                return res
+            zero_cov = (
+                pd.DataFrame(0.0, index=range(len(ks_arr)), columns=self._encoded_cov_names)
+                if n_cov > 0
+                else pd.DataFrame(index=range(len(ks_arr)))
+            )
+            cyc_arr = np.full(len(ks_arr), vc, dtype=object) if self._billing_cycle_col else None
+            X_off = self._build_feature_matrix(
+                ks_arr, np.zeros(len(ks_arr), dtype=int), cyc_arr, zero_cov
+            )
+            eta_off_base = X_off @ beta
+            if ren_sup:
+                X_ren = self._build_feature_matrix(
+                    ks_arr, np.ones(len(ks_arr), dtype=int), cyc_arr, zero_cov
+                )
+                eta_ren_base: np.ndarray | None = X_ren @ beta
+            else:
+                eta_ren_base = None
+            res = (eta_off_base, eta_ren_base, unobs_ren)
+            base_eta_cache[key] = res
+            return res
+
+        # Precompute valid contiguous period prefix for baseline == "period"
+        if self.baseline == "period":
+            first_gap_global = 0
+            while (first_gap_global + 1) in periods_set:
+                first_gap_global += 1
+        else:
+            first_gap_global = -1
+
         curves: dict[str, GroupCurve] = {}
         for i, label in enumerate(labels):
             cyc = cycles[i]
-            origin_ts, anchor_ts = self._resolve_profile_calendar(
-                df, i, origin=origin, cycle_anchor=cycle_anchor
-            )
-            row_id = df.iloc[i]["id"] if "id" in df.columns else None
-            switches = self._parse_future_switches(
-                future_schedule,
-                label=label,
-                row_id=row_id,
-                origin_ts=origin_ts,
-                factor=factor,
-            )
+            cov_off_i = float(cov_offsets[i])
+
+            # Resolve origin & anchor scalars for profile i
+            if origin_const is not None:
+                has_origin = True
+                oy_i, om_i, od_i, ot_i, odays_i = oy_c, om_c, od_c, ot_c, odays_c
+                origin_ts: pd.Timestamp | None = origin_const
+            elif orig_valid is not None and orig_valid[i]:
+                has_origin = True
+                oy_i, om_i, od_i, ot_i, odays_i = (
+                    int(oy_a[i]),  # type: ignore[index]
+                    int(om_a[i]),  # type: ignore[index]
+                    int(od_a[i]),  # type: ignore[index]
+                    float(ot_a[i]),  # type: ignore[index]
+                    float(odays_a[i]),  # type: ignore[index]
+                )
+                origin_ts = orig_dt.iat[i] if future_schedule is not None else None  # type: ignore[union-attr]
+            else:
+                has_origin = False
+                oy_i = om_i = od_i = 0
+                ot_i = odays_i = 0.0
+                origin_ts = None
+
+            if anchor_const is not None:
+                if not has_origin:
+                    raise TenureValidationError(
+                        "Passing cycle_anchor on a staggered-origin model requires origin "
+                        "(pass origin=... or include an 'origin' column in profiles) so the "
+                        "renewal phase relative to tenure 0 is unambiguous."
+                    )
+                has_anchor = True
+                ay_i, am_i, ad_i, at_i = ay_c, am_c, ad_c, at_c
+                anchor_ts: pd.Timestamp | None = anchor_const
+            elif anc_valid is not None and anc_valid[i]:
+                if not has_origin:
+                    raise TenureValidationError(
+                        "Passing cycle_anchor on a staggered-origin model requires origin "
+                        "(pass origin=... or include an 'origin' column in profiles) so the "
+                        "renewal phase relative to tenure 0 is unambiguous."
+                    )
+                has_anchor = True
+                ay_i, am_i, ad_i, at_i = (
+                    int(ay_a[i]),  # type: ignore[index]
+                    int(am_a[i]),  # type: ignore[index]
+                    int(ad_a[i]),  # type: ignore[index]
+                    float(at_a[i]),  # type: ignore[index]
+                )
+                anchor_ts = anc_dt.iat[i] if future_schedule is not None else None  # type: ignore[union-attr]
+            else:
+                has_anchor = has_origin
+                ay_i, am_i, ad_i, at_i = oy_i, om_i, od_i, ot_i
+                anchor_ts = origin_ts
+
+            row_id = row_ids[i] if row_ids is not None else None
+            if future_schedule is not None:
+                if has_origin and origin_ts is None and orig_dt is not None:
+                    origin_ts = orig_dt.iat[i]
+                if has_anchor and anchor_ts is None:
+                    anchor_ts = (
+                        anc_dt.iat[i]
+                        if (anc_valid is not None and anc_valid[i] and anc_dt is not None)
+                        else origin_ts
+                    )
+                switches = self._parse_future_switches(
+                    future_schedule,
+                    label=label,
+                    row_id=row_id,
+                    origin_ts=origin_ts,
+                    factor=factor,
+                )
+            else:
+                switches = []
 
             # Determine per-cadence or pooled support (across all cadences visited by the profile)
             visited_cycles = [cyc, *(s[2] for s in switches)] if cyc is not None else []
@@ -1355,19 +1707,25 @@ class DiscreteHazard:
                 if vc in self._cycle_max_period:
                     max_k = min(max_k, self._cycle_max_period[vc])
             if self.baseline != "period" and req_horizon is not None:
-                # Allow evaluating smooth baseline up to min(requested, cohort max_exit)
                 cap_t = min(req_horizon, max_exit)
                 max_k = max(max_k, int(np.ceil(cap_t / step_nominal)))
                 max_k = min(max_k, max(int(np.ceil(max_exit / step_nominal)), 1))
 
-            # Build period boundaries (exact calendar dates if origin_ts is known, else nominal).
-            if origin_ts is not None:
-                bounds_ts = [
-                    _period_boundary(origin_ts, k, self.base_period) for k in range(max_k + 1)
-                ]
-                bounds_t = [(ts - origin_ts).total_seconds() / 86400.0 / factor for ts in bounds_ts]
+            if self.baseline == "period" and first_gap_global < max_k:
+                max_k = first_gap_global
+
+            # Build period boundaries (vectorized calendar dates if origin known, else nominal).
+            if has_origin and self.base_period == "month":
+                k_grid = np.arange(0, max_k + 1, dtype=np.int64)
+                b_days = add_calendar_months_days(
+                    np.full(max_k + 1, oy_i, dtype=np.int64),
+                    np.full(max_k + 1, om_i, dtype=np.int64),
+                    np.full(max_k + 1, od_i, dtype=np.int64),
+                    np.full(max_k + 1, ot_i, dtype=np.float64),
+                    k_grid,
+                )
+                bounds_t = ((b_days - odays_i) / factor).tolist()
             else:
-                bounds_ts = None
                 bounds_t = [k * step_nominal for k in range(max_k + 1)]
 
             # Contiguous constant-cadence segments: (seg_start_t, seg_end_t, seg_cyc, seg_anchor_ts)
@@ -1388,44 +1746,111 @@ class DiscreteHazard:
             # Scheduled renewals & payment times per segment (Canonical Renewal-Timestamp Rule)
             renewal_events_sched: list[tuple[float, str]] = []
             payment_tenures: list[float] | None = [] if cyc is not None else None
-            for seg_idx, (s_lo, s_hi, s_cyc, s_anc) in enumerate(segments):
-                if s_cyc is None:
-                    continue
-                c_mo = int(self._cycle_months_map.get(s_cyc, DEFAULT_CYCLE_MONTHS.get(s_cyc, 0)))
-                if c_mo <= 0:
-                    continue
-                if origin_ts is not None and s_anc is not None:
-                    win_lo_ts = (origin_ts + pd.to_timedelta(s_lo * factor, unit="D")).round("ms")
-                    win_hi_ts = (origin_ts + pd.to_timedelta(s_hi * factor, unit="D")).round("ms")
-                    r_dates = renewal_dates_in_window(
-                        s_anc, c_mo, win_lo_ts, win_hi_ts, include_start=False, include_end=True
-                    )
-                    for r in r_dates:
-                        rt = (r - origin_ts).total_seconds() / 86400.0 / factor
-                        renewal_events_sched.append((rt, s_cyc))
-                    p_dates = renewal_dates_in_window(
-                        s_anc,
-                        c_mo,
-                        win_lo_ts,
-                        win_hi_ts,
-                        include_start=(seg_idx == 0),
-                        include_end=True,
-                    )
-                    if payment_tenures is not None:
-                        payment_tenures.extend(
-                            (r - origin_ts).total_seconds() / 86400.0 / factor for r in p_dates
+            if not switches and cyc is not None:
+                c_mo = int(self._cycle_months_map.get(cyc, DEFAULT_CYCLE_MONTHS.get(cyc, 0)))
+                if c_mo > 0:
+                    if has_origin and has_anchor:
+                        ay_1 = np.array([ay_i], dtype=np.int64)
+                        am_1 = np.array([am_i], dtype=np.int64)
+                        ad_1 = np.array([ad_i], dtype=np.int64)
+                        at_1 = np.array([at_i], dtype=np.float64)
+                        cm_1 = np.array([c_mo], dtype=np.int64)
+                        win_lo_d = odays_i
+                        win_hi_d = odays_i + t_end_max * factor
+                        k_lo = int(
+                            bracket_renewal_steps(
+                                ay_1, am_1, ad_1, at_1, cm_1, np.array([win_lo_d]), find="first_gt"
+                            )[0]
                         )
-                else:
-                    cycle_step = c_mo * (unit_factor("month") / factor)
-                    if seg_idx == 0 and payment_tenures is not None:
-                        payment_tenures.append(0.0)
-                    m_idx = 1
-                    while s_lo + m_idx * cycle_step <= s_hi + 1e-9:
-                        rt = s_lo + m_idx * cycle_step
-                        renewal_events_sched.append((rt, s_cyc))
+                        k_hi = int(
+                            bracket_renewal_steps(
+                                ay_1, am_1, ad_1, at_1, cm_1, np.array([win_hi_d]), find="last_le"
+                            )[0]
+                        )
+                        if k_hi >= k_lo:
+                            rk = np.arange(k_lo, k_hi + 1, dtype=np.int64)
+                            nr = len(rk)
+                            r_days = add_calendar_months_days(
+                                np.full(nr, ay_i, dtype=np.int64),
+                                np.full(nr, am_i, dtype=np.int64),
+                                np.full(nr, ad_i, dtype=np.int64),
+                                np.full(nr, at_i, dtype=np.float64),
+                                rk * c_mo,
+                            )
+                            r_tenures = ((r_days - odays_i) / factor).tolist()
+                            renewal_events_sched = [(rt, cyc) for rt in r_tenures]
+                        else:
+                            r_tenures = []
+                        # Check include_start at t == 0 for payment_tenures
                         if payment_tenures is not None:
-                            payment_tenures.append(rt)
-                        m_idx += 1
+                            r_prev = float(
+                                add_calendar_months_days(
+                                    ay_1,
+                                    am_1,
+                                    ad_1,
+                                    at_1,
+                                    np.array([(k_lo - 1) * c_mo], dtype=np.int64),
+                                )[0]
+                            )
+                            if abs(r_prev - win_lo_d) <= 1e-9:
+                                payment_tenures.append(0.0)
+                            payment_tenures.extend(r_tenures)
+                    else:
+                        cycle_step = c_mo * (unit_factor("month") / factor)
+                        if payment_tenures is not None:
+                            payment_tenures.append(0.0)
+                        m_idx = 1
+                        while m_idx * cycle_step <= t_end_max + 1e-9:
+                            rt = m_idx * cycle_step
+                            renewal_events_sched.append((rt, cyc))
+                            if payment_tenures is not None:
+                                payment_tenures.append(rt)
+                            m_idx += 1
+            else:
+                for seg_idx, (s_lo, s_hi, s_cyc, s_anc) in enumerate(segments):
+                    if s_cyc is None:
+                        continue
+                    c_mo = int(
+                        self._cycle_months_map.get(s_cyc, DEFAULT_CYCLE_MONTHS.get(s_cyc, 0))
+                    )
+                    if c_mo <= 0:
+                        continue
+                    if origin_ts is not None and s_anc is not None:
+                        win_lo_ts = (origin_ts + pd.to_timedelta(s_lo * factor, unit="D")).round(
+                            "ms"
+                        )
+                        win_hi_ts = (origin_ts + pd.to_timedelta(s_hi * factor, unit="D")).round(
+                            "ms"
+                        )
+                        r_dates = renewal_dates_in_window(
+                            s_anc, c_mo, win_lo_ts, win_hi_ts, include_start=False, include_end=True
+                        )
+                        for r in r_dates:
+                            rt = (r - origin_ts).total_seconds() / 86400.0 / factor
+                            renewal_events_sched.append((rt, s_cyc))
+                        p_dates = renewal_dates_in_window(
+                            s_anc,
+                            c_mo,
+                            win_lo_ts,
+                            win_hi_ts,
+                            include_start=(seg_idx == 0),
+                            include_end=True,
+                        )
+                        if payment_tenures is not None:
+                            payment_tenures.extend(
+                                (r - origin_ts).total_seconds() / 86400.0 / factor for r in p_dates
+                            )
+                    else:
+                        cycle_step = c_mo * (unit_factor("month") / factor)
+                        if seg_idx == 0 and payment_tenures is not None:
+                            payment_tenures.append(0.0)
+                        m_idx = 1
+                        while s_lo + m_idx * cycle_step <= s_hi + 1e-9:
+                            rt = s_lo + m_idx * cycle_step
+                            renewal_events_sched.append((rt, s_cyc))
+                            if payment_tenures is not None:
+                                payment_tenures.append(rt)
+                            m_idx += 1
 
             c_months = (
                 int(self._cycle_months_map.get(cyc, DEFAULT_CYCLE_MONTHS.get(cyc, 0)))
@@ -1433,62 +1858,22 @@ class DiscreteHazard:
                 else 0
             )
 
-            # Evaluate per-period off-cycle & renewal linear predictors per visited cadence
             ks = np.arange(1, max_k + 1, dtype=int)
-            if self.baseline == "period":
-                valid_mask = np.isin(ks, self._periods)
-                if not valid_mask.all():
-                    first_gap = int(np.where(~valid_mask)[0][0])
-                    ks = ks[:first_gap]
-                    max_k = len(ks)
-                    bounds_t = bounds_t[: max_k + 1]
-
-            cov_row = encoded_covs.iloc[[i]] if self._encoded_cov_names else pd.DataFrame()
-            cov_rep = (
-                pd.concat([cov_row] * len(ks), ignore_index=True)
-                if (self._encoded_cov_names and len(ks) > 0)
-                else pd.DataFrame(index=range(len(ks)))
-            )
-
             eta_off_by_cyc: dict[str | None, np.ndarray] = {}
-            h_ren_by_cyc: dict[str | None, np.ndarray] = {}
+            s_ren_by_cyc: dict[str | None, np.ndarray] = {}
             unobs_ren_by_cyc: dict[str | None, bool] = {}
             for vc in dict.fromkeys(visited_cycles or [None]):
-                ren_sup = (
-                    self._billing_cycle_col is not None
-                    and self._has_renewal_term
-                    and (
-                        not self.include_cycle_interactions
-                        or self._cycle_observed_renewal.get(vc, False)  # type: ignore[arg-type]
+                base_off, base_ren, unobs_ren = _get_base_etas(vc, ks)
+                unobs_ren_by_cyc[vc] = unobs_ren
+                eta_off_by_cyc[vc] = base_off + cov_off_i
+                if base_ren is not None and len(ks) > 0:
+                    eta_r = base_ren + cov_off_i
+                    h_r = row_hazard(
+                        eta_r, np.ones(len(ks)), np.ones(len(ks), dtype=int), link=self.link
                     )
-                )
-                unobs_ren_by_cyc[vc] = (
-                    self._billing_cycle_col is not None
-                    and self._has_renewal_term
-                    and self.include_cycle_interactions
-                    and not self._cycle_observed_renewal.get(vc, False)  # type: ignore[arg-type]
-                )
-                if len(ks) > 0:
-                    cyc_arr = (
-                        np.full(len(ks), vc, dtype=object) if self._billing_cycle_col else None
-                    )
-                    X_off = self._build_feature_matrix(
-                        ks, np.zeros(len(ks), dtype=int), cyc_arr, cov_rep
-                    )
-                    eta_off_by_cyc[vc] = X_off @ beta
-                    if ren_sup:
-                        X_ren = self._build_feature_matrix(
-                            ks, np.ones(len(ks), dtype=int), cyc_arr, cov_rep
-                        )
-                        eta_ren = X_ren @ beta
-                        h_ren_by_cyc[vc] = row_hazard(
-                            eta_ren, np.ones(len(ks)), np.ones(len(ks), dtype=int), link=self.link
-                        )
-                    else:
-                        h_ren_by_cyc[vc] = np.zeros(len(ks), dtype=float)
+                    s_ren_by_cyc[vc] = 1.0 - h_r
                 else:
-                    eta_off_by_cyc[vc] = np.empty(0, dtype=float)
-                    h_ren_by_cyc[vc] = np.empty(0, dtype=float)
+                    s_ren_by_cyc[vc] = np.ones(len(ks), dtype=float)
 
             # Step along periods & constant-cadence sub-segments with exact mid-period jumps.
             times_list = [0.0]
@@ -1497,92 +1882,130 @@ class DiscreteHazard:
             support_end = min(bounds_t[-1], max_exit) if max_exit > 0.0 else bounds_t[-1]
             stopped_by_unsupported = False
             stopped_cyc: str | None = cyc
+            link = self.link
 
-            for idx_k, _k in enumerate(ks):
-                t_lo = bounds_t[idx_k]
-                t_hi = bounds_t[idx_k + 1]
-                dt = t_hi - t_lo
-                if dt <= 0.0:
-                    continue
+            if not switches:
+                eta_off_arr = eta_off_by_cyc[cyc]
+                s_ren_arr = s_ren_by_cyc[cyc]
+                unobs_ren_c = unobs_ren_by_cyc[cyc]
+                r_only = [rt for rt, _ in renewal_events_sched]
+                r_ptr = 0
+                n_r = len(r_only)
 
-                # Sub-segments of (t_lo, t_hi] overlapping each cadence segment
-                for s_lo, s_hi, s_cyc, _s_anc in segments:
-                    sub_lo = max(t_lo, s_lo)
-                    sub_hi = min(t_hi, s_hi)
-                    if sub_hi <= sub_lo + 1e-9:
+                for idx_k in range(max_k):
+                    t_lo = bounds_t[idx_k]
+                    t_hi = bounds_t[idx_k + 1]
+                    dt = t_hi - t_lo
+                    if dt <= 0.0:
                         continue
-                    eta_off_k = eta_off_by_cyc[s_cyc][idx_k]
-                    h_ren_k = float(h_ren_by_cyc[s_cyc][idx_k])
-                    r_in_sub = sorted(
-                        rt
-                        for rt, rc in renewal_events_sched
-                        if rc == s_cyc and (sub_lo + 1e-9) < rt <= (sub_hi + 1e-9)
-                    )
+                    eta_off_k = float(eta_off_arr[idx_k])
+                    s_ren_k = float(s_ren_arr[idx_k])
+                    while r_ptr < n_r and r_only[r_ptr] <= t_lo + 1e-9:
+                        r_ptr += 1
 
-                    if unobs_ren_by_cyc[s_cyc] and r_in_sub:
-                        first_r = r_in_sub[0]
-                        if first_r > sub_lo + 1e-9:
-                            e_pre = min(max((first_r - sub_lo) / dt, 0.0), 1.0)
-                            h_pre = float(
-                                row_hazard(
-                                    np.array([eta_off_k]),
-                                    np.array([e_pre]),
-                                    np.array([0]),
-                                    link=self.link,
-                                )[0]
-                            )
-                            s_cur *= 1.0 - h_pre
+                    r_end_ptr = r_ptr
+                    while r_end_ptr < n_r and r_only[r_end_ptr] <= t_hi + 1e-9:
+                        r_end_ptr += 1
+
+                    if unobs_ren_c and r_end_ptr > r_ptr:
+                        first_r = r_only[r_ptr]
+                        if first_r > t_lo + 1e-9:
+                            e_pre = min(max((first_r - t_lo) / dt, 0.0), 1.0)
+                            s_cur *= _scalar_surv_factor(eta_off_k, e_pre, link)
                             t_cap = first_r - 1e-6
                             times_list.append(t_cap)
                             surv_list.append(s_cur)
                             support_end = min(support_end, t_cap)
                         else:
-                            support_end = min(support_end, max(sub_lo - 1e-6, 0.0))
+                            support_end = min(support_end, max(t_lo - 1e-6, 0.0))
                         stopped_by_unsupported = True
-                        stopped_cyc = s_cyc
+                        stopped_cyc = cyc
                         break
 
-                    cur_t = sub_lo
-                    for rt in r_in_sub:
-                        rt_clamped = min(rt, sub_hi)
+                    cur_t = t_lo
+                    for j_r in range(r_ptr, r_end_ptr):
+                        rt_clamped = min(r_only[j_r], t_hi)
                         e_seg = (rt_clamped - cur_t) / dt
                         if e_seg > 1e-12:
-                            h_seg = float(
-                                row_hazard(
-                                    np.array([eta_off_k]),
-                                    np.array([e_seg]),
-                                    np.array([0]),
-                                    link=self.link,
-                                )[0]
-                            )
-                            s_cur *= 1.0 - h_seg
-                        s_cur *= 1.0 - h_ren_k
+                            s_cur *= _scalar_surv_factor(eta_off_k, e_seg, link)
+                        s_cur *= s_ren_k
                         if rt_clamped > times_list[-1] + 1e-9:
                             times_list.append(rt_clamped)
                             surv_list.append(s_cur)
                         else:
                             surv_list[-1] = s_cur
                         cur_t = rt_clamped
+                    r_ptr = r_end_ptr
 
-                    if sub_hi > cur_t + 1e-9:
-                        e_rem = (sub_hi - cur_t) / dt
-                        h_rem = float(
-                            row_hazard(
-                                np.array([eta_off_k]),
-                                np.array([e_rem]),
-                                np.array([0]),
-                                link=self.link,
-                            )[0]
-                        )
-                        s_cur *= 1.0 - h_rem
-                        if sub_hi > times_list[-1] + 1e-9:
-                            times_list.append(sub_hi)
+                    if t_hi > cur_t + 1e-9:
+                        e_rem = (t_hi - cur_t) / dt
+                        s_cur *= _scalar_surv_factor(eta_off_k, e_rem, link)
+                        if t_hi > times_list[-1] + 1e-9:
+                            times_list.append(t_hi)
                             surv_list.append(s_cur)
                         else:
                             surv_list[-1] = s_cur
+            else:
+                for idx_k in range(max_k):
+                    t_lo = bounds_t[idx_k]
+                    t_hi = bounds_t[idx_k + 1]
+                    dt = t_hi - t_lo
+                    if dt <= 0.0:
+                        continue
 
-                if stopped_by_unsupported:
-                    break
+                    for s_lo, s_hi, s_cyc, _s_anc in segments:
+                        sub_lo = max(t_lo, s_lo)
+                        sub_hi = min(t_hi, s_hi)
+                        if sub_hi <= sub_lo + 1e-9:
+                            continue
+                        eta_off_k = float(eta_off_by_cyc[s_cyc][idx_k])
+                        s_ren_k = float(s_ren_by_cyc[s_cyc][idx_k])
+                        r_in_sub = sorted(
+                            rt
+                            for rt, rc in renewal_events_sched
+                            if rc == s_cyc and (sub_lo + 1e-9) < rt <= (sub_hi + 1e-9)
+                        )
+
+                        if unobs_ren_by_cyc[s_cyc] and r_in_sub:
+                            first_r = r_in_sub[0]
+                            if first_r > sub_lo + 1e-9:
+                                e_pre = min(max((first_r - sub_lo) / dt, 0.0), 1.0)
+                                s_cur *= _scalar_surv_factor(eta_off_k, e_pre, link)
+                                t_cap = first_r - 1e-6
+                                times_list.append(t_cap)
+                                surv_list.append(s_cur)
+                                support_end = min(support_end, t_cap)
+                            else:
+                                support_end = min(support_end, max(sub_lo - 1e-6, 0.0))
+                            stopped_by_unsupported = True
+                            stopped_cyc = s_cyc
+                            break
+
+                        cur_t = sub_lo
+                        for rt in r_in_sub:
+                            rt_clamped = min(rt, sub_hi)
+                            e_seg = (rt_clamped - cur_t) / dt
+                            if e_seg > 1e-12:
+                                s_cur *= _scalar_surv_factor(eta_off_k, e_seg, link)
+                            s_cur *= s_ren_k
+                            if rt_clamped > times_list[-1] + 1e-9:
+                                times_list.append(rt_clamped)
+                                surv_list.append(s_cur)
+                            else:
+                                surv_list[-1] = s_cur
+                            cur_t = rt_clamped
+
+                        if sub_hi > cur_t + 1e-9:
+                            e_rem = (sub_hi - cur_t) / dt
+                            s_cur *= _scalar_surv_factor(eta_off_k, e_rem, link)
+                            if sub_hi > times_list[-1] + 1e-9:
+                                times_list.append(sub_hi)
+                                surv_list.append(s_cur)
+                            else:
+                                surv_list[-1] = s_cur
+
+                    if stopped_by_unsupported:
+                        break
 
             if stopped_by_unsupported:
                 if len(times_list) <= 1:

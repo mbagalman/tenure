@@ -19,7 +19,7 @@ import matplotlib.pyplot as plt
 
 GALLERY = Path(__file__).resolve().parents[1] / "docsite" / "gallery"
 BLOCK = re.compile(r"```python\n(.*?)```", re.DOTALL)
-REQUIRES = re.compile(r"<!--\s*requires-file:\s*(\S+)\s*-->")
+REQUIRES = re.compile(r"<!--\s*requires-file:\s*(.+?)\s*-->")
 
 PAGES = sorted(p for p in GALLERY.glob("*.md") if p.name != "index.md")
 

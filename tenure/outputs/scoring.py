@@ -6,6 +6,7 @@ prediction output. It carries the audited-design provenance, like SummaryReport.
 
 from __future__ import annotations
 
+import warnings
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -13,7 +14,7 @@ import numpy as np
 import pandas as pd
 
 from tenure._frame import EXIT, ID
-from tenure.estimators.cox import predict_survival_aligned, survival_at_step
+from tenure.estimators.cox import forward_survival_at_step, survival_at_step
 from tenure.estimators.discrete_hazard import DiscreteHazard
 from tenure.exceptions import TenureValidationError
 from tenure.outputs._common import audit_verdict, validate_horizon
@@ -23,25 +24,52 @@ _HORIZON_CLOCKS = ("tenure", "forward")
 
 
 def _cox_forward_survival(
-    fitter, encoded: pd.DataFrame, t0: np.ndarray, horizon: float
-) -> np.ndarray:
+    fitter,
+    encoded: pd.DataFrame,
+    t0: np.ndarray,
+    horizon: float,
+    *,
+    partial_hazard: np.ndarray | None = None,
+) -> tuple[np.ndarray, int, int]:
     """Conditional step survival ``S_i(t0_i + horizon) / S_i(t0_i)`` for CoxPH."""
-    out = np.empty(len(encoded), dtype=float)
-    chunk = 2000
-    for start in range(0, len(encoded), chunk):
-        part = encoded.iloc[start : start + chunk]
-        predicted = predict_survival_aligned(fitter, part)
-        times = predicted.index.to_numpy(dtype=float)
-        surv = predicted.to_numpy(dtype=float)
-        for local_i in range(len(part)):
-            col = surv[:, local_i]
-            ti = float(t0[start + local_i])
-            j0 = int(np.searchsorted(times, ti, side="right")) - 1
-            s0 = float(col[j0]) if j0 >= 0 else 1.0
-            j1 = int(np.searchsorted(times, ti + horizon, side="right")) - 1
-            s1 = float(col[j1]) if j1 >= 0 else 1.0
-            out[start + local_i] = float(np.clip(s1 / s0, 0.0, 1.0)) if s0 > 0.0 else 0.0
-    return out
+    return forward_survival_at_step(fitter, encoded, t0, horizon, partial_hazard=partial_hazard)
+
+
+def _warn_scoring_support(
+    *,
+    n_total: int,
+    n_past: int,
+    n_beyond: int,
+    horizon: float,
+    horizon_clock: str,
+    time_unit: str,
+) -> None:
+    if n_past == 0 and n_beyond == 0:
+        return
+    parts: list[str] = []
+    if n_past > 0:
+        parts.append(
+            f"{n_past} of {n_total} customer(s) already have current tenure at or beyond the "
+            "fitted model's supported tenure, so their forward survival_at_horizon (and "
+            "DiscreteHazard risk_score) is NaN rather than an extrapolated 1.0 / 0.0"
+        )
+    if n_beyond > 0:
+        if horizon_clock == "forward":
+            parts.append(
+                f"{n_beyond} of {n_total} customer(s) have t0 + {horizon:g} {time_unit}s beyond "
+                "the fitted model's supported tenure, so survival is held flat past support"
+            )
+        else:
+            parts.append(
+                f"requested tenure horizon {horizon:g} {time_unit}s exceeds supported tenure for "
+                f"{n_beyond} of {n_total} customer(s), so survival is held flat past support"
+            )
+    warnings.warn(
+        "TNR005: " + "; ".join(parts) + ". Use a shorter horizon, a parametric/hybrid tail, "
+        "or a model trained on longer tenure support.",
+        UserWarning,
+        stacklevel=3,
+    )
 
 
 @dataclass
@@ -129,14 +157,33 @@ def churn_risk_scores(
         sf = cox.predict_survival(prof, future_schedule=future_schedule)
 
         survival_at_horizon = np.empty(len(prof), dtype=float)
+        n_past_support = 0
+        n_beyond_support = 0
         for i, label in enumerate(cust_labels):
             curve = sf.curve(label)
+            cap = float(curve.support_end if curve.support_end is not None else curve.times[-1])
             if horizon_clock == "tenure":
+                if horizon > cap:
+                    n_beyond_support += 1
                 survival_at_horizon[i] = float(curve.at(np.array([horizon]))[0][0])
             else:
-                s0 = float(curve.at(np.array([t0[i]]))[0][0])
-                s1 = float(curve.at(np.array([t0[i] + horizon]))[0][0])
-                survival_at_horizon[i] = float(np.clip(s1 / s0, 0.0, 1.0)) if s0 > 0.0 else 0.0
+                if t0[i] >= cap:
+                    survival_at_horizon[i] = np.nan
+                    n_past_support += 1
+                else:
+                    if t0[i] + horizon > cap:
+                        n_beyond_support += 1
+                    s0 = float(curve.at(np.array([t0[i]]))[0][0])
+                    s1 = float(curve.at(np.array([t0[i] + horizon]))[0][0])
+                    survival_at_horizon[i] = float(np.clip(s1 / s0, 0.0, 1.0)) if s0 > 0.0 else 0.0
+        _warn_scoring_support(
+            n_total=len(prof),
+            n_past=n_past_support,
+            n_beyond=n_beyond_support,
+            horizon=float(horizon),
+            horizon_clock=horizon_clock,
+            time_unit=cox.design.time_unit,
+        )
         risk_score = 1.0 - survival_at_horizon
 
         scores = pd.DataFrame(
@@ -153,6 +200,8 @@ def churn_risk_scores(
             "time_unit": cox.design.time_unit,
             "model_type": "DiscreteHazard",
             "n_customers": int(len(scores)),
+            "n_past_support": int(n_past_support),
+            "n_beyond_support": int(n_beyond_support),
             "covariates": list(cox.design.covariate_cols),
             "audit_verdict": audit_verdict(audit_report),
         }
@@ -178,11 +227,32 @@ def churn_risk_scores(
         encoded = encoded.loc[keep_idx].reset_index(drop=True)
 
     risk_score = cox.fitter.predict_partial_hazard(encoded).to_numpy(dtype=float)
+    n_past_support = 0
+    n_beyond_support = 0
     if horizon_clock == "tenure":
-        survival_at_horizon = survival_at_step(cox.fitter, encoded, float(horizon))
+        survival_at_horizon = survival_at_step(
+            cox.fitter, encoded, float(horizon), partial_hazard=risk_score
+        )
+        risk_times = getattr(cox, "_support", (None,))[0]
+        if (
+            risk_times is not None
+            and len(risk_times) > 0
+            and float(horizon) > float(risk_times[-1])
+        ):
+            n_beyond_support = len(encoded)
     else:
         t0 = table[EXIT].to_numpy(dtype=float)
-        survival_at_horizon = _cox_forward_survival(cox.fitter, encoded, t0, float(horizon))
+        survival_at_horizon, n_past_support, n_beyond_support = _cox_forward_survival(
+            cox.fitter, encoded, t0, float(horizon), partial_hazard=risk_score
+        )
+    _warn_scoring_support(
+        n_total=len(encoded),
+        n_past=n_past_support,
+        n_beyond=n_beyond_support,
+        horizon=float(horizon),
+        horizon_clock=horizon_clock,
+        time_unit=cox.design.time_unit,
+    )
 
     scores = pd.DataFrame(
         {
@@ -198,6 +268,8 @@ def churn_risk_scores(
         "horizon_clock": horizon_clock,
         "time_unit": cox.design.time_unit,
         "n_customers": int(len(scores)),
+        "n_past_support": int(n_past_support),
+        "n_beyond_support": int(n_beyond_support),
         "covariates": list(cox.design.covariate_cols),
         "audit_verdict": audit_verdict(audit_report),
     }

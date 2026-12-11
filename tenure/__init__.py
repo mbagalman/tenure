@@ -67,7 +67,7 @@ from tenure.validation import (
 )
 from tenure.workflow import RetentionResult, RetentionStudy
 
-__version__ = "0.9.5"
+__version__ = "0.9.6"
 
 __all__ = [
     "StudyDesign",

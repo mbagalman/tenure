@@ -24,7 +24,7 @@ import matplotlib.pyplot as plt
 GALLERY = Path(__file__).resolve().parents[1] / "docsite" / "gallery"
 IMG = GALLERY / "img"
 BLOCK = re.compile(r"```python\n(.*?)```", re.DOTALL)
-REQUIRES = re.compile(r"<!--\s*requires-file:\s*(\S+)\s*-->")
+REQUIRES = re.compile(r"<!--\s*requires-file:\s*(.+?)\s*-->")
 
 
 def main() -> int:

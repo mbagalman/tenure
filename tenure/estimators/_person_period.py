@@ -28,7 +28,14 @@ from dataclasses import dataclass, field
 import numpy as np
 import pandas as pd
 
-from tenure._billing import add_calendar_months, next_renewal_after, renewal_dates_in_window
+from tenure._billing import (
+    _DAYS_IN_MONTH,
+    add_calendar_months,
+    add_calendar_months_days,
+    bracket_renewal_steps,
+    decompose_timestamps,
+    next_renewal_after,
+)
 from tenure._frame import ENTRY, EVENT, EXIT, ID, ORIGIN, unit_factor
 from tenure.exceptions import TenureValidationError
 
@@ -217,6 +224,110 @@ def _emit_off_cycle_segments(
         )
 
 
+def _segmented_arange(starts: np.ndarray, counts: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+    """Expand ``starts[i] .. starts[i] + counts[i] - 1`` into ``(src_idx, vals)`` without loops."""
+    total = int(np.sum(counts))
+    if total == 0:
+        empty = np.empty(0, dtype=np.int64)
+        return empty, empty
+    src = np.repeat(np.arange(len(counts), dtype=np.int64), counts)
+    cum = np.cumsum(counts) - counts
+    offsets = np.arange(total, dtype=np.int64) - np.repeat(cum, counts)
+    vals = starts[src] + offsets
+    return src, vals
+
+
+def _period_boundary_days_vec(
+    o_year: np.ndarray,
+    o_month: np.ndarray,
+    o_day: np.ndarray,
+    o_tod: np.ndarray,
+    o_days: np.ndarray,
+    k: np.ndarray,
+    base_period: str,
+) -> np.ndarray:
+    if base_period == "month":
+        return add_calendar_months_days(o_year, o_month, o_day, o_tod, k)
+    step = 7.0 if base_period == "week" else 1.0
+    return o_days + k.astype(np.float64) * step
+
+
+def _period_index_vec(
+    o_year: np.ndarray,
+    o_month: np.ndarray,
+    o_day: np.ndarray,
+    o_tod: np.ndarray,
+    o_days: np.ndarray,
+    ts_days: np.ndarray,
+    base_period: str,
+) -> np.ndarray:
+    """Vectorized 1-indexed tenure period ``k >= 1`` with ``b_{k-1} < ts_days <= b_k``."""
+    n = len(ts_days)
+    if n == 0:
+        return np.empty(0, dtype=np.int64)
+    if base_period == "month":
+        ones = np.ones(n, dtype=np.int64)
+        k = bracket_renewal_steps(o_year, o_month, o_day, o_tod, ones, ts_days, find="last_lt") + 1
+        return np.maximum(k, 1)
+    step = 7.0 if base_period == "week" else 1.0
+    k = np.maximum(np.ceil((ts_days - o_days) / step).astype(np.int64), 1)
+    while True:
+        too_high = (k > 1) & (o_days + (k - 1).astype(np.float64) * step >= ts_days)
+        if not np.any(too_high):
+            break
+        k = np.where(too_high, k - 1, k)
+    while True:
+        too_low = o_days + k.astype(np.float64) * step < ts_days
+        if not np.any(too_low):
+            break
+        k = np.where(too_low, k + 1, k)
+    return k
+
+
+def _cycle_position_vec(
+    a_year: np.ndarray,
+    a_month: np.ndarray,
+    a_day: np.ndarray,
+    a_tod: np.ndarray,
+    c_months: np.ndarray,
+    ts_days: np.ndarray,
+) -> np.ndarray:
+    """Vectorized 1-indexed month position (``1..c_months``) within current billing cycle."""
+    n = len(ts_days)
+    if n == 0:
+        return np.empty(0, dtype=np.int64)
+    out = np.ones(n, dtype=np.int64)
+    multi = c_months > 1
+    if not np.any(multi):
+        return out
+    ay = a_year[multi]
+    am = a_month[multi]
+    ad = a_day[multi]
+    at = a_tod[multi]
+    cm = c_months[multi]
+    td = ts_days[multi]
+
+    k_cyc = bracket_renewal_steps(ay, am, ad, at, cm, td, find="last_lt")
+    # Compute clamped (cs_year, cs_month, cs_day) of cycle_start = anchor + k_cyc * cm months
+    tot = (ay * 12 + (am - 1)) + k_cyc * cm
+    cs_year, m0 = np.divmod(tot, 12)
+    cs_month = m0 + 1
+    is_leap = ((cs_year % 4 == 0) & (cs_year % 100 != 0)) | (cs_year % 400 == 0)
+    cs_day = np.minimum(ad, _DAYS_IN_MONTH[cs_month] + ((cs_month == 2) & is_leap))
+
+    ones = np.ones(len(td), dtype=np.int64)
+    pos = bracket_renewal_steps(cs_year, cs_month, cs_day, at, ones, td, find="last_lt") + 1
+    out[multi] = np.clip(pos, 1, cm)
+    return out
+
+
+def _days_to_timestamps(days: np.ndarray) -> pd.DatetimeIndex:
+    if len(days) == 0:
+        return pd.DatetimeIndex([])
+    ms = np.round(days * 86_400_000.0).astype(np.int64)
+    return pd.to_datetime(ms, unit="ms")
+
+
 def expand_person_period(
     design,
     *,
@@ -249,7 +360,6 @@ def expand_person_period(
         raise TenureValidationError(
             f"renewal_tolerance must be finite and >= 0; got {renewal_tolerance!r}."
         )
-    tol = pd.to_timedelta(tol_days, unit="D")
 
     table = design.canonical
     factor = unit_factor(design.time_unit)
@@ -261,103 +371,273 @@ def expand_person_period(
 
     extra = [c for c in (billing_cycle_col, cycle_anchor_col) if c is not None]
     carried_cols = list(dict.fromkeys([*covariate_cols, *group_cols, *extra]))
+    cols = [*PERSON_PERIOD_CORE_COLUMNS, *carried_cols]
+
+    n_rows = len(table)
+    if n_rows == 0:
+        return PersonPeriodTable(
+            table=pd.DataFrame(columns=cols),
+            base_period=base_period,
+            renewal_tolerance=tol_days,
+            billing_cycle_col=billing_cycle_col,
+            cycle_anchor_col=cycle_anchor_col,
+            cycle_months=cycle_months_map,
+            carried_cols=carried_cols,
+        )
 
     ids = table[ID].to_numpy()
     origins = pd.to_datetime(table[ORIGIN])
     entries = table[ENTRY].to_numpy(dtype=float)
     exits = table[EXIT].to_numpy(dtype=float)
-    events = table[EVENT].to_numpy(dtype=int)
+    events = table[EVENT].to_numpy(dtype=np.int64)
 
-    rows_out: list[dict] = []
-    for i in range(len(table)):
-        cid = ids[i]
-        origin = origins.iat[i]
-        s_date = _reconstruct_date(origin, entries[i], factor)
-        e_date = _reconstruct_date(origin, exits[i], factor)
-        ev = int(events[i])
-        carried_vals = {col: table[col].iat[i] for col in carried_cols}
+    o_year, o_month, o_day, o_tod, o_days = decompose_timestamps(origins)
+    # Match _reconstruct_date: 1ms rounding erases float64 round-off from time_unit conversions.
+    s_days = np.round((o_days + entries * factor) * 86_400_000.0) / 86_400_000.0
+    e_days = np.round((o_days + exits * factor) * 86_400_000.0) / 86_400_000.0
 
-        if billing_cycle_col is None:
-            _emit_off_cycle_segments(
-                rows_out,
-                cid=cid,
-                origin=origin,
-                seg_start=s_date,
-                seg_end=e_date,
-                base_period=base_period,
-                terminal_event=ev,
-                anchor=None,
-                c_months=0,
-                carried_vals=carried_vals,
-            )
-            continue
-
-        cyc_label = str(table[billing_cycle_col].iat[i])
-        c_months = int(cycle_months_map[cyc_label])
-        anchor = pd.Timestamp(table[cycle_anchor_col].iat[i])
-
-        # Scheduled renewals observed in (s_date, e_date] per Canonical Renewal-Timestamp Rule.
-        renewals = renewal_dates_in_window(
-            anchor, c_months, s_date, e_date, include_start=False, include_end=True
+    # --- 1. Renewal classification & renewal-opportunity row arrays ----------------------------
+    if billing_cycle_col is not None:
+        c_months_arr = (
+            table[billing_cycle_col].astype(str).map(cycle_months_map).to_numpy(dtype=np.int64)
         )
+        anchors = pd.to_datetime(table[cycle_anchor_col])
+        a_year, a_month, a_day, a_tod, _ = decompose_timestamps(anchors)
 
-        churn_renewal: pd.Timestamp | None = None
-        if ev == 1 and e_date > s_date:
-            churn_renewal = _classify_renewal_churn(renewals, anchor, c_months, s_date, e_date, tol)
+        k_ren_lo = bracket_renewal_steps(
+            a_year, a_month, a_day, a_tod, c_months_arr, s_days, find="first_gt"
+        )
+        k_ren_hi = bracket_renewal_steps(
+            a_year, a_month, a_day, a_tod, c_months_arr, e_days, find="last_le"
+        )
+        has_ren = k_ren_hi >= k_ren_lo
 
-        # Build the full ordered list of renewal opportunities observed on this row.
-        renewal_events: list[tuple[pd.Timestamp, int]] = []
-        if churn_renewal is not None:
-            for r in renewals:
-                if r < churn_renewal:
-                    renewal_events.append((r, 0))
-            renewal_events.append((churn_renewal, 1))
-            # If the churn happened slightly AFTER r (processing lag within tol), stop off-cycle
-            # exposure at r so lag days are not counted as post-renewal survival.
-            off_cycle_end = min(e_date, churn_renewal)
-            off_cycle_ev = 0
+        # Classify terminal churns (ev == 1 and e_days > s_days) against nearest renewal within tol
+        ev_pos = (events == 1) & (e_days > s_days)
+        is_ren_churn = np.zeros(n_rows, dtype=bool)
+        churn_r_days = np.full(n_rows, np.nan, dtype=np.float64)
+        k_emit_hi = k_ren_hi.copy()
+
+        if np.any(ev_pos):
+            idx_ev = np.flatnonzero(ev_pos)
+            ay_e, am_e, ad_e, at_e = a_year[idx_ev], a_month[idx_ev], a_day[idx_ev], a_tod[idx_ev]
+            cm_e = c_months_arr[idx_ev]
+            sd_e, ed_e = s_days[idx_ev], e_days[idx_ev]
+            khi_e = k_ren_hi[idx_ev]
+            has_e = has_ren[idx_ev]
+
+            prev_r = add_calendar_months_days(ay_e, am_e, ad_e, at_e, khi_e * cm_e)
+            next_r = add_calendar_months_days(ay_e, am_e, ad_e, at_e, (khi_e + 1) * cm_e)
+
+            cand_prev = has_e & ((ed_e - prev_r) <= tol_days + 1e-11)
+            cand_next = (next_r > sd_e) & ((next_r - ed_e) <= tol_days + 1e-11)
+            use_prev = cand_prev & (~cand_next | ((ed_e - prev_r) <= (next_r - ed_e)))
+            use_next = cand_next & ~use_prev
+            matched = use_prev | use_next
+
+            is_ren_churn[idx_ev] = matched
+            churn_r_days[idx_ev] = np.where(use_prev, prev_r, np.where(use_next, next_r, np.nan))
+            k_emit_hi[idx_ev] = np.where(use_next, khi_e + 1, khi_e)
+
+        off_cycle_end = np.where(is_ren_churn, np.minimum(e_days, churn_r_days), e_days)
+        off_cycle_ev = np.where(is_ren_churn, 0, events)
+
+        ren_counts = np.maximum(0, k_emit_hi - k_ren_lo + 1)
+        ren_src, ren_k = _segmented_arange(k_ren_lo, ren_counts)
+        if len(ren_src) > 0:
+            r_days = add_calendar_months_days(
+                a_year[ren_src],
+                a_month[ren_src],
+                a_day[ren_src],
+                a_tod[ren_src],
+                ren_k * c_months_arr[ren_src],
+            )
+            ren_period = _period_index_vec(
+                o_year[ren_src],
+                o_month[ren_src],
+                o_day[ren_src],
+                o_tod[ren_src],
+                o_days[ren_src],
+                r_days,
+                base_period,
+            )
+            ren_event = (is_ren_churn[ren_src] & (ren_k == k_emit_hi[ren_src])).astype(np.int64)
+            ren_c_months = c_months_arr[ren_src]
         else:
-            for r in renewals:
-                renewal_events.append((r, 0))
-            off_cycle_end = e_date
-            off_cycle_ev = ev
+            r_days = np.empty(0, dtype=np.float64)
+            ren_period = np.empty(0, dtype=np.int64)
+            ren_event = np.empty(0, dtype=np.int64)
+            ren_c_months = np.empty(0, dtype=np.int64)
+    else:
+        c_months_arr = np.zeros(n_rows, dtype=np.int64)
+        a_year = a_month = a_day = a_tod = None
+        off_cycle_end = e_days
+        off_cycle_ev = events
+        ren_src = np.empty(0, dtype=np.int64)
+        r_days = np.empty(0, dtype=np.float64)
+        ren_period = np.empty(0, dtype=np.int64)
+        ren_event = np.empty(0, dtype=np.int64)
+        ren_c_months = np.empty(0, dtype=np.int64)
 
-        # Emit off-cycle exposure segments up to off_cycle_end.
-        _emit_off_cycle_segments(
-            rows_out,
-            cid=cid,
-            origin=origin,
-            seg_start=s_date,
-            seg_end=off_cycle_end,
-            base_period=base_period,
-            terminal_event=off_cycle_ev,
-            anchor=anchor,
-            c_months=c_months,
-            carried_vals=carried_vals,
+    # --- 2. Off-cycle exposure segments --------------------------------------------------------
+    parts_src: list[np.ndarray] = []
+    parts_per: list[np.ndarray] = []
+    parts_lo: list[np.ndarray] = []
+    parts_hi: list[np.ndarray] = []
+    parts_ev: list[np.ndarray] = []
+    parts_is_ren: list[np.ndarray] = []
+    parts_is_off: list[np.ndarray] = []
+    parts_exp: list[np.ndarray] = []
+    parts_cm: list[np.ndarray] = []
+    parts_cp: list[np.ndarray] = []
+
+    # 2a. Same-day churns (seg_end == seg_start and off_cycle_ev == 1): exposure == 0.0
+    same_day_idx = np.flatnonzero((off_cycle_end == s_days) & (off_cycle_ev == 1))
+    if len(same_day_idx) > 0:
+        sd_end = off_cycle_end[same_day_idx]
+        sd_per = _period_index_vec(
+            o_year[same_day_idx],
+            o_month[same_day_idx],
+            o_day[same_day_idx],
+            o_tod[same_day_idx],
+            o_days[same_day_idx],
+            sd_end,
+            base_period,
         )
-
-        # Emit point-in-time renewal opportunity rows (exposure = 1.0).
-        for r, r_ev in renewal_events:
-            k = _period_index(origin, r, base_period)
-            rows_out.append(
-                {
-                    "id": cid,
-                    "period": k,
-                    "period_start": r,
-                    "period_end": r,
-                    "event": r_ev,
-                    "is_renewal_period": 1,
-                    "is_off_cycle_event": False,
-                    "exposure": 1.0,
-                    "cycle_months": c_months,
-                    "cycle_period": c_months,
-                    **carried_vals,
-                }
+        if billing_cycle_col is not None and a_year is not None:
+            sd_cp = _cycle_position_vec(
+                a_year[same_day_idx],
+                a_month[same_day_idx],
+                a_day[same_day_idx],
+                a_tod[same_day_idx],
+                c_months_arr[same_day_idx],
+                sd_end,
             )
+        else:
+            sd_cp = np.zeros(len(same_day_idx), dtype=np.int64)
+        parts_src.append(same_day_idx)
+        parts_per.append(sd_per)
+        parts_lo.append(s_days[same_day_idx])
+        parts_hi.append(sd_end)
+        parts_ev.append(np.ones(len(same_day_idx), dtype=np.int64))
+        parts_is_ren.append(np.zeros(len(same_day_idx), dtype=np.int64))
+        parts_is_off.append(np.ones(len(same_day_idx), dtype=bool))
+        parts_exp.append(np.zeros(len(same_day_idx), dtype=np.float64))
+        parts_cm.append(c_months_arr[same_day_idx])
+        parts_cp.append(sd_cp)
 
-    cols = [*PERSON_PERIOD_CORE_COLUMNS, *carried_cols]
-    out_df = pd.DataFrame(rows_out, columns=cols) if rows_out else pd.DataFrame(columns=cols)
-    if not out_df.empty:
+    # 2b. Positive-length off-cycle segments (off_cycle_end > s_days)
+    pos_idx = np.flatnonzero(off_cycle_end > s_days)
+    if len(pos_idx) > 0:
+        eps_us_days = 1.0 / 86_400_000_000.0
+        k_start = _period_index_vec(
+            o_year[pos_idx],
+            o_month[pos_idx],
+            o_day[pos_idx],
+            o_tod[pos_idx],
+            o_days[pos_idx],
+            s_days[pos_idx] + eps_us_days,
+            base_period,
+        )
+        k_end = _period_index_vec(
+            o_year[pos_idx],
+            o_month[pos_idx],
+            o_day[pos_idx],
+            o_tod[pos_idx],
+            o_days[pos_idx],
+            off_cycle_end[pos_idx],
+            base_period,
+        )
+        seg_counts = np.maximum(0, k_end - k_start + 1)
+        loc_src, seg_k = _segmented_arange(k_start, seg_counts)
+        if len(loc_src) > 0:
+            g_src = pos_idx[loc_src]
+            b_lo = _period_boundary_days_vec(
+                o_year[g_src],
+                o_month[g_src],
+                o_day[g_src],
+                o_tod[g_src],
+                o_days[g_src],
+                seg_k - 1,
+                base_period,
+            )
+            b_hi = _period_boundary_days_vec(
+                o_year[g_src],
+                o_month[g_src],
+                o_day[g_src],
+                o_tod[g_src],
+                o_days[g_src],
+                seg_k,
+                base_period,
+            )
+            lo = np.maximum(s_days[g_src], b_lo)
+            hi = np.minimum(off_cycle_end[g_src], b_hi)
+            keep = hi > lo
+            if not np.all(keep):
+                g_src = g_src[keep]
+                loc_src = loc_src[keep]
+                seg_k = seg_k[keep]
+                b_lo = b_lo[keep]
+                b_hi = b_hi[keep]
+                lo = lo[keep]
+                hi = hi[keep]
+            exposure = (hi - lo) / (b_hi - b_lo)
+            is_last = seg_k == k_end[loc_src]
+            seg_ev = np.where(is_last, off_cycle_ev[g_src], 0).astype(np.int64)
+            if billing_cycle_col is not None and a_year is not None:
+                seg_cp = _cycle_position_vec(
+                    a_year[g_src],
+                    a_month[g_src],
+                    a_day[g_src],
+                    a_tod[g_src],
+                    c_months_arr[g_src],
+                    hi,
+                )
+            else:
+                seg_cp = np.zeros(len(g_src), dtype=np.int64)
+            parts_src.append(g_src)
+            parts_per.append(seg_k)
+            parts_lo.append(lo)
+            parts_hi.append(hi)
+            parts_ev.append(seg_ev)
+            parts_is_ren.append(np.zeros(len(g_src), dtype=np.int64))
+            parts_is_off.append(seg_ev == 1)
+            parts_exp.append(exposure)
+            parts_cm.append(c_months_arr[g_src])
+            parts_cp.append(seg_cp)
+
+    # 2c. Renewal-opportunity rows (exposure == 1.0)
+    if len(ren_src) > 0:
+        parts_src.append(ren_src)
+        parts_per.append(ren_period)
+        parts_lo.append(r_days)
+        parts_hi.append(r_days)
+        parts_ev.append(ren_event)
+        parts_is_ren.append(np.ones(len(ren_src), dtype=np.int64))
+        parts_is_off.append(np.zeros(len(ren_src), dtype=bool))
+        parts_exp.append(np.ones(len(ren_src), dtype=np.float64))
+        parts_cm.append(ren_c_months)
+        parts_cp.append(ren_c_months)
+
+    if not parts_src:
+        out_df = pd.DataFrame(columns=cols)
+    else:
+        all_src = np.concatenate(parts_src)
+        data_dict: dict[str, object] = {
+            "id": ids[all_src],
+            "period": np.concatenate(parts_per),
+            "period_start": _days_to_timestamps(np.concatenate(parts_lo)),
+            "period_end": _days_to_timestamps(np.concatenate(parts_hi)),
+            "event": np.concatenate(parts_ev),
+            "is_renewal_period": np.concatenate(parts_is_ren),
+            "is_off_cycle_event": np.concatenate(parts_is_off),
+            "exposure": np.concatenate(parts_exp),
+            "cycle_months": np.concatenate(parts_cm),
+            "cycle_period": np.concatenate(parts_cp),
+        }
+        for col in carried_cols:
+            data_dict[col] = table[col].to_numpy()[all_src]
+        out_df = pd.DataFrame(data_dict, columns=cols)
         out_df = out_df.sort_values(
             ["id", "period", "is_renewal_period", "period_start"], kind="mergesort"
         ).reset_index(drop=True)

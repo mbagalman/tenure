@@ -15,14 +15,15 @@ from __future__ import annotations
 import numpy as np
 import pandas as pd
 
-from tenure._frame import EXIT
+from tenure._frame import EXIT, unit_factor
 from tenure.audit.base import AuditCheck
 from tenure.audit.registry import register
 from tenure.audit.report import CheckResult, Status
 
-_DELTA = 30.0  # absolute minimum tenure gap (in the design's time unit) to flag
+_DELTA_DAYS = 30.0  # absolute minimum tenure gap in days (scaled by design.time_unit)
 _N_MIN = 30  # minimum sample per level to assess
 _P_LOW = 10.0  # baseline percentile to compare against
+_MAX_NUMERIC_LEVELS = 20  # continuous / high-cardinality numeric covariates are not group levels
 
 
 @register
@@ -44,6 +45,7 @@ class ImmortalTimeCheck(AuditCheck):
                 "only after they occur, so immortal-time bias is structurally prevented.",
             )
 
+        group_set = set(design.group_cols)
         scan_cols = list(
             dict.fromkeys([*design.group_cols, *getattr(design, "covariate_cols", [])])
         )
@@ -61,10 +63,14 @@ class ImmortalTimeCheck(AuditCheck):
             )
 
         table = design.canonical
-        tenure = table[EXIT].to_numpy()
+        tenure = table[EXIT].to_numpy(dtype=float)
+        delta = _DELTA_DAYS / unit_factor(getattr(design, "time_unit", "day"))
         flagged: list[str] = []
         for col in cols:
-            if self._has_immortal_signature(table[col].to_numpy(), tenure):
+            series = table[col]
+            if col not in group_set and self._is_continuous_numeric(series):
+                continue
+            if self._has_immortal_signature(series, tenure, delta=delta):
                 flagged.append(col)
 
         if flagged:
@@ -77,8 +83,8 @@ class ImmortalTimeCheck(AuditCheck):
                 "show an illusory protective effect.",
                 remediation=(
                     "If these covariates are genuinely set at origin (time-invariant), pass "
-                    "attest_invariant_covariates=[...]. Full prevention arrives with time-varying "
-                    "covariates (v0.3)."
+                    "attest_invariant_covariates=[...]. For attributes that change after signup, "
+                    "use StudyDesign.from_intervals(...) with TimeVaryingCox or landmark(...)."
                 ),
                 details={"covariates": flagged},
             )
@@ -91,19 +97,31 @@ class ImmortalTimeCheck(AuditCheck):
         )
 
     @staticmethod
-    def _has_immortal_signature(values: np.ndarray, tenure: np.ndarray) -> bool:
-        stats = {}
-        for level in pd.unique(values):
-            mask = values == level
-            count = int(mask.sum())
-            if count >= _N_MIN:
-                stats[level] = float(tenure[mask].min())
-        if len(stats) < 2:
+    def _is_continuous_numeric(series: pd.Series) -> bool:
+        """Continuous floats and high-cardinality numeric covariates are not discrete levels."""
+        if pd.api.types.is_bool_dtype(series):
             return False
-        baseline = min(stats, key=stats.get)
-        p_low = float(np.percentile(tenure[values == baseline], _P_LOW))
-        return any(
-            min_tenure > p_low and min_tenure > _DELTA
-            for level, min_tenure in stats.items()
-            if level != baseline
+        if pd.api.types.is_float_dtype(series):
+            return True
+        if pd.api.types.is_numeric_dtype(series):
+            return int(series.nunique(dropna=True)) > _MAX_NUMERIC_LEVELS
+        return False
+
+    @staticmethod
+    def _has_immortal_signature(
+        series: pd.Series, tenure: np.ndarray, *, delta: float = _DELTA_DAYS
+    ) -> bool:
+        frame = pd.DataFrame({"level": series.to_numpy(), "tenure": tenure}).dropna(
+            subset=["level"]
         )
+        if frame.empty:
+            return False
+        grouped = frame.groupby("level", observed=True)["tenure"].agg(["count", "min"])
+        viable = grouped[grouped["count"] >= _N_MIN]
+        if len(viable) < 2:
+            return False
+        baseline = viable["min"].idxmin()
+        base_tenures = frame.loc[frame["level"] == baseline, "tenure"].to_numpy(dtype=float)
+        p_low = float(np.percentile(base_tenures, _P_LOW))
+        other_mins = viable.drop(index=baseline)["min"]
+        return bool(((other_mins > p_low) & (other_mins > delta)).any())

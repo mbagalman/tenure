@@ -8,7 +8,7 @@ the **study design** right. Tenure makes the statistically correct design the de
 biased designs hard to produce by accident, via a plain-language **study-design audit** that runs
 *before* any number is returned.
 
-!!! note "Status: v0.9.5 (beta -- the 1.0 candidate)"
+!!! note "Status: v0.9.6 (beta -- the 1.0 candidate)"
     Includes the core survival, audit (`TNR001`-`TNR007`), discrete billing-cycle (`DiscreteHazard`,
     upfront vs. pro-rated LTV), and out-of-time validation surface. The public API is intended to
     freeze at 1.0 under the [stability and deprecation policy](stability.md), once real-world pilot

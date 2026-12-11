@@ -9,6 +9,73 @@ Audit check IDs (TNR001-TNR007, VAL001-VAL003) are a stable public contract acro
 
 ## [Unreleased]
 
+## [0.9.6] -- 2026-12-10
+
+Real-data hardening, scaling, and the T-04 real-data proof page from stress-testing Tenure against
+three large authentic portfolios: Spanish Motor Vehicle Insurance (53,502 contracts / 38-year span,
+CC BY 4.0), UK Home Insurance (189,021 policies / single-snapshot status table), and KKBox
+`transactions_v2` (897,854 users across 4 billing cadences + cadence switchers). **See the re-run
+advisory under Fixed** if you used `churn_risk_scores(..., horizon_clock="forward")` past model
+tenure support or `TNR007` with an in-window `cycle_anchor_col`.
+
+### Added
+
+- **Real-data proof gallery page (T-04):** [Real data: Spanish motor insurance](gallery/spanish-motor-insurance.md)
+  demonstrating `TNR006` catching a genuine 35-year window cut (`2015-11-02`), `TNR007` catching
+  real annual/semiannual renewal clustering (93.0% aligned across 104,738 renewal opportunities),
+  >2x 5-year survivorship bias corrected via delayed entry, `DiscreteHazard` (85.8x renewal hazard
+  spike), upfront vs. pro-rated LTV, and out-of-time validation against stratified Cox.
+- **Backend-neutral `CoxPH.summary` property**, returning a tidy DataFrame
+  (`covariate`, `coef`, `hazard_ratio`, `se`, `z`, `p_value`, `ci_lower`, `ci_upper`) matching
+  `TimeVaryingCox.summary` and `DiscreteHazard.summary` without leaking lifelines internals.
+
+### Changed
+
+- **Vectorized Gregorian calendar arithmetic & 10x--80x real-data speedups** across audits,
+  `DiscreteHazard`, and `CoxPH` scoring (preserving exact calendar month-end clamping and leap-day
+  parity):
+  - `TNR007`: exact `O(1)`-per-subject disjoint boundary-window overlap and vectorized renewal
+    bracketing (`60.8s -> 0.78s` on 53.5k 38-year contracts; `6.9s` full audit on 898k KKBox users).
+  - `expand_person_period` & `DiscreteHazard`: vectorized NumPy person-period expansion,
+    block-structured CSR-period `_DesignMatrix` for `baseline="period"` (eliminating dense
+    `N x P` allocation and unused SVD when `penalizer > 0`; 53.5k 38-year 468-term fit dropped
+    from >8 min to `25.9s`), and hoisted/cached `predict_survival` (4x--8x faster scoring and
+    validation).
+  - `CoxPH` scoring (`survival_at_step` / `forward_survival_at_step`): evaluates
+    `exp(-H0_stratum(t) * partial_hazard)` directly per stratum instead of materializing full
+    `(n_times x chunk)` survival matrices (`26.7s / 38.4s -> 0.73s / 0.72s` on 185k UK policies,
+    matching `predict_survival_aligned` to `1e-12`).
+- **Clearer delayed-entry boundary & window-cut errors:** `StudyDesign` now distinguishes
+  zero-follow-up snapshot-day signups (`entry == exit == 0`, e.g. `origin == active_as_of`) from
+  genuinely pre-entry churners (`entry > exit` or `entry > 0` with `entry == exit`), and `TNR006`
+  remediation notes using the day prior to `first_churn_date` when churns occur on that boundary.
+
+### Fixed
+
+**Re-run advisory:** `churn_risk_scores(..., horizon_clock="forward")` for customers whose current
+tenure is already at or past model tenure support, and `TNR007` renewal-alignment counts when
+`cycle_anchor_col` is a renewal date inside the observation window, change in this release -- see
+the first two items.
+
+- **`churn_risk_scores(..., horizon_clock="forward")` silently returned `risk_score = 0.0` (and
+  `survival_at_horizon = 1.0`) for customers already past model tenure support.** Both
+  `DiscreteHazard` and `CoxPH` now return `NaN` for `survival_at_horizon` (and `DiscreteHazard`
+  `risk_score` / `risk_percentile`) when `t0 >= support_end`, emit a `TNR005` warning whenever
+  scoring reaches or crosses model support, and record `n_past_support` / `n_beyond_support` in
+  `RiskScores.metadata`.
+- **`TNR007` silently dropped `k <= 0` renewals when `cycle_anchor_col` fell inside the observation
+  window** (e.g. passing `Date_last_renewal` as the anchor). `_nearest_renewal_offset_days` and the
+  vectorized offset helper no longer enforce `k_prev >= 1`, restoring exact alignment (e.g.
+  `67.8% -> 93.0%` on the Spanish insurance portfolio).
+- **`TNR004` false-positived on continuous float / high-cardinality numeric `covariate_cols`**
+  (e.g. `Premium`, `driver_age`) via an `O(N * U)` loop, did not scale its 30-day gap threshold
+  by `time_unit`, and still carried stale `"v0.3"` remediation wording. Continuous/high-cardinality
+  numeric covariates are now skipped, level aggregation is vectorized via `groupby`, `_DELTA_DAYS`
+  scales with `design.time_unit`, and remediation points to `from_intervals` / `landmark`.
+- **`TNR006` `single_exit_date` now checks recorded churns (`event == 1`)** rather than all rows,
+  aligning with `TNR007` so interval designs and early-censored tables whose churns all land on a
+  single snapshot date are properly diagnosed as a single-date churn artifact.
+
 ## [0.9.5] -- 2026-12-10
 
 Discrete billing-cycle models beta (T-18 through T-24) plus seven hardening fixes from public-dataset
@@ -81,6 +148,12 @@ censoring times, change in this release -- see the first two items.
 - **`ParametricSurvival.fit` raises a clear `TenureValidationError` on `exit_tenure == 0`**
   (breaking down censored-at-0 vs. same-day churns), and **`KaplanMeier` wraps lifelines
   `StatError`** on early delayed-entry risk-set collapse as `TenureValidationError`.
+- **`DiscreteHazard` Newton-IRLS quadratic-regime ULP safeguard (`307b342`).** On large
+  person-period tables where a near-optimal Newton step's objective improvement falls within
+  float64 OpenBLAS summation rounding, Armijo backtracking could reject the full step and stall
+  before convergence; the solver now accepts full quadratic-regime steps that halve the gradient
+  norm within `64 * eps` of the current objective and scales the gradient stopping tolerance with
+  row count.
 
 ## [0.9.4] -- 2026-12-08
 

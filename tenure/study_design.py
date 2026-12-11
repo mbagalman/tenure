@@ -376,11 +376,32 @@ class StudyDesign:
         entry_modeled = (entry_col is not None) or (event_observed_from_ts is not None)
 
         if entry_modeled and (entry_tenure >= exit_tenure).any():
-            bad = int((entry_tenure >= exit_tenure).sum())
+            same_day_zero = (entry_tenure == 0.0) & (exit_tenure == 0.0)
+            pre_entry = (entry_tenure >= exit_tenure) & ~same_day_zero
+            n_pre = int(pre_entry.sum())
+            n_zero = int(same_day_zero.sum())
+            if n_pre > 0 and n_zero == 0:
+                raise TenureValidationError(
+                    f"{n_pre} row(s) have entry tenure >= exit tenure -- these subjects exited "
+                    "before or on observation start (event_observed_from / entry_col) and are "
+                    "unobservable under this design. Exclude pre-entry churners before analysis "
+                    "(or set event_observed_from to the day before the first observed churn if "
+                    "churns occurred on that date)."
+                )
+            if n_zero > 0 and n_pre == 0:
+                raise TenureValidationError(
+                    f"{n_zero} row(s) have zero observed follow-up (entry tenure == exit tenure "
+                    "== 0, e.g. customers who signed up on active_as_of or churned on their "
+                    "signup day). Delayed-entry risk sets require exit_tenure > entry_tenure; "
+                    "advance active_as_of past the snapshot day (e.g. next calendar midnight) "
+                    "or exclude zero-follow-up rows."
+                )
             raise TenureValidationError(
-                f"{bad} row(s) have entry tenure >= exit tenure -- these subjects exited before "
-                "observation began (pre-entry churners) and are unobservable under this design. "
-                "Exclude them before analysis."
+                f"{n_pre + n_zero} row(s) have entry tenure >= exit tenure "
+                f"({n_pre} pre-entry exit(s) on or before observation start, plus {n_zero} "
+                "zero-follow-up row(s) with entry == exit == 0, e.g. signups on active_as_of). "
+                "Exclude pre-entry churners and zero-follow-up rows (or advance active_as_of "
+                "past signup dates) before analysis."
             )
 
         canonical = pd.DataFrame(

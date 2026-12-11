@@ -137,24 +137,125 @@ def correct_baseline_for_entry(fitter, frame: pd.DataFrame) -> None:
     model.baseline_survival_ = surv
 
 
-def survival_at_step(fitter, encoded: pd.DataFrame, t: float, chunk: int = 2000) -> np.ndarray:
+def _stratum_baseline_cumhaz_lookup(
+    fitter, encoded: pd.DataFrame, *, partial_hazard: np.ndarray | None = None
+) -> tuple[np.ndarray, np.ndarray, list[tuple[np.ndarray, np.ndarray]]]:
+    """Return ``(times, partial_hazard, [(row_positions, H0_col_array), ...])`` in input order.
+
+    Reads the fitted ``baseline_cumulative_hazard_`` directly per stratum (avoiding materializing
+    an ``(n_times x n_rows)`` survival matrix) while enforcing exact stratum-key alignment.
+    """
+    bch = fitter.baseline_cumulative_hazard_
+    times = bch.index.to_numpy(dtype=float)
+    ph = (
+        np.asarray(partial_hazard, dtype=float)
+        if partial_hazard is not None
+        else fitter.predict_partial_hazard(encoded).to_numpy(dtype=float)
+    )
+    raw_strata = fitter.strata
+    strata = [raw_strata] if isinstance(raw_strata, str) else list(raw_strata or [])
+    if not strata:
+        return (
+            times,
+            ph,
+            [(np.arange(len(encoded), dtype=np.int64), bch.iloc[:, 0].to_numpy(dtype=float))],
+        )
+
+    col_arrays = {col: bch[col].to_numpy(dtype=float) for col in bch.columns}
+    grouped = encoded.reset_index(drop=True).groupby(strata, sort=False).indices
+    groups: list[tuple[np.ndarray, np.ndarray]] = []
+    for key, idx in grouped.items():
+        if key in col_arrays:
+            h0 = col_arrays[key]
+        elif isinstance(key, tuple) and len(key) == 1 and key[0] in col_arrays:
+            h0 = col_arrays[key[0]]
+        elif not isinstance(key, tuple) and (key,) in col_arrays:
+            h0 = col_arrays[(key,)]
+        else:
+            raise TenureValidationError(
+                f"Unseen stratum {key!r} for strata={strata}; fitted strata are "
+                f"{list(bch.columns)}."
+            )
+        groups.append((np.asarray(idx, dtype=np.int64), h0))
+    return times, ph, groups
+
+
+def survival_at_step(
+    fitter,
+    encoded: pd.DataFrame,
+    t: float,
+    chunk: int = 2000,
+    *,
+    partial_hazard: np.ndarray | None = None,
+) -> np.ndarray:
     """Each row's predicted survival at ``t``, read off the right-continuous STEP curve.
 
-    The value at the last baseline time at or before ``t`` (1.0 before the first) -- the same
-    convention as every other Tenure output. Deliberately not lifelines'
-    ``predict_survival_function(times=[t])``, which interpolates the baseline linearly between
-    event times. Chunked so memory stays at ``chunk x n_times``.
+    Evaluates ``exp(-H0_stratum(t) * partial_hazard_i)`` directly at the last baseline time at or
+    before ``t`` (1.0 before the first) -- mathematically identical to reading the step curve from
+    ``predict_survival_aligned`` without materializing an ``(n_times x n_rows)`` matrix.
+    Deliberately not lifelines' ``predict_survival_function(times=[t])``, which interpolates the
+    baseline linearly between event times.
     """
-    out = np.empty(len(encoded), dtype=float)
-    for start in range(0, len(encoded), chunk):
-        part = encoded.iloc[start : start + chunk]
-        predicted = predict_survival_aligned(fitter, part)
-        times = predicted.index.to_numpy(dtype=float)
-        idx = int(np.searchsorted(times, float(t), side="right")) - 1
-        out[start : start + len(part)] = (
-            predicted.iloc[idx].to_numpy(dtype=float) if idx >= 0 else 1.0
-        )
+    del chunk  # retained in signature for backward compatibility
+    n = len(encoded)
+    if n == 0:
+        return np.empty(0, dtype=float)
+    times, ph, groups = _stratum_baseline_cumhaz_lookup(
+        fitter, encoded, partial_hazard=partial_hazard
+    )
+    idx = int(np.searchsorted(times, float(t), side="right")) - 1
+    if idx < 0:
+        return np.ones(n, dtype=float)
+    out = np.empty(n, dtype=float)
+    for pos, h0_col in groups:
+        out[pos] = np.clip(np.exp(-float(h0_col[idx]) * ph[pos]), 0.0, 1.0)
     return out
+
+
+def forward_survival_at_step(
+    fitter,
+    encoded: pd.DataFrame,
+    t0: np.ndarray,
+    horizon: float,
+    *,
+    partial_hazard: np.ndarray | None = None,
+) -> tuple[np.ndarray, int, int]:
+    """Conditional step survival ``S_i(t0_i + horizon) / S_i(t0_i)`` directly from baseline ``H0``.
+
+    Returns ``(survival, n_past_support, n_beyond_support)``. Rows with ``t0_i >= cap`` get
+    ``NaN`` rather than a spurious flat ``1.0``.
+    """
+    n = len(encoded)
+    if n == 0:
+        return np.empty(0, dtype=float), 0, 0
+    times, ph, groups = _stratum_baseline_cumhaz_lookup(
+        fitter, encoded, partial_hazard=partial_hazard
+    )
+    cap = float(times[-1]) if times.size else 0.0
+
+    t0_arr = np.asarray(t0, dtype=float)
+    past = t0_arr >= cap
+    beyond = (~past) & ((t0_arr + float(horizon)) > cap)
+    n_past = int(np.sum(past))
+    n_beyond = int(np.sum(beyond))
+
+    out = np.full(n, np.nan, dtype=float)
+    for pos, h0_col in groups:
+        t0_g = t0_arr[pos]
+        ok = t0_g < cap
+        if not np.any(ok):
+            continue
+        pos_ok = pos[ok]
+        t0_ok = t0_g[ok]
+        ph_ok = ph[pos_ok]
+        j0 = np.searchsorted(times, t0_ok, side="right") - 1
+        j1 = np.searchsorted(times, t0_ok + float(horizon), side="right") - 1
+        h0_0 = np.where(j0 >= 0, h0_col[np.maximum(j0, 0)], 0.0)
+        h0_1 = np.where(j1 >= 0, h0_col[np.maximum(j1, 0)], 0.0)
+        s0 = np.exp(-h0_0 * ph_ok)
+        ratio = np.clip(np.exp(-np.maximum(h0_1 - h0_0, 0.0) * ph_ok), 0.0, 1.0)
+        out[pos_ok] = np.where(s0 > 0.0, ratio, 0.0)
+    return out, n_past, n_beyond
 
 
 @dataclass
@@ -296,6 +397,29 @@ class CoxPH:
         """The StudyDesign this model was fit on."""
         self._require_fitted()
         return self._design
+
+    @property
+    def summary(self) -> pd.DataFrame:
+        """Backend-neutral tidy coefficient table.
+
+        Columns: ``covariate``, ``coef``, ``hazard_ratio`` (``exp(coef)``), ``se``, ``z``,
+        ``p_value``, ``ci_lower``, ``ci_upper`` (at ``1 - alpha``).
+        """
+        self._require_fitted()
+        s = self._fitter.summary
+        ci = self._fitter.confidence_intervals_
+        return pd.DataFrame(
+            {
+                "covariate": [str(i) for i in s.index],
+                "coef": s["coef"].to_numpy(dtype=float),
+                "hazard_ratio": s["exp(coef)"].to_numpy(dtype=float),
+                "se": s["se(coef)"].to_numpy(dtype=float),
+                "z": s["z"].to_numpy(dtype=float),
+                "p_value": s["p"].to_numpy(dtype=float),
+                "ci_lower": ci.iloc[:, 0].to_numpy(dtype=float),
+                "ci_upper": ci.iloc[:, 1].to_numpy(dtype=float),
+            }
+        )
 
     def encode_for_prediction(self, design) -> pd.DataFrame:
         """Encode a design's covariates, aligned to the fitted model's columns (missing -> 0).

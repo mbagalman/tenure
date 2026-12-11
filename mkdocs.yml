@@ -78,6 +78,7 @@ nav:
       - 3-year LTV from 2 years of data: gallery/three-year-ltv.md
       - Customers who come back: gallery/customers-who-come-back.md
       - Mixed billing cycles & upfront LTV: gallery/billing-cycles.md
+      - Real data - Spanish motor insurance: gallery/spanish-motor-insurance.md
       - Real data - Telco churn: gallery/telco-churn.md
   - The bias audit: audit-catalog.md
   - API reference:

@@ -143,6 +143,50 @@ def test_real_calendar_is_not_flagged_as_single_exit_date():
     assert _tnr006(_demo()).details["single_exit_date"] is False
 
 
+def test_interval_design_with_single_date_churns_flags_single_exit_date():
+    # Intermediate intervals end on earlier switch dates (event=0), while every recorded churn
+    # (event=1) lands on the single snapshot date: TNR006 must flag single_exit_date=True
+    # (matching TNR007) instead of diagnosing a window cut.
+    rows = []
+    snap = pd.Timestamp("2025-01-01")
+    for i in range(200):
+        origin = pd.Timestamp("2022-01-01") + pd.to_timedelta((i % 5) * 60, unit="D")
+        mid = origin + pd.to_timedelta(180, unit="D")
+        rows.append(
+            {
+                "id": f"c{i}",
+                "origin": origin,
+                "start": origin,
+                "stop": mid,
+                "event": 0,
+                "plan": "basic",
+            }
+        )
+        rows.append(
+            {
+                "id": f"c{i}",
+                "origin": origin,
+                "start": mid,
+                "stop": snap,
+                "event": 1 if (i % 4 == 0) else 0,
+                "plan": "pro",
+            }
+        )
+    design = tenure.StudyDesign.from_intervals(
+        pd.DataFrame(rows),
+        id_col="id",
+        origin_col="origin",
+        interval_start_col="start",
+        interval_end_col="stop",
+        event_col="event",
+        covariate_cols=["plan"],
+    )
+    result = _tnr006(design)
+    assert result.status is Status.WARN
+    assert result.details["single_exit_date"] is True
+    assert "the data cannot say which" in result.message
+
+
 def test_snapshot_label_with_delayed_entry_passes_churns_on_the_date_are_not_before_it():
     # Observed only in the last month: no exposure before the churn date except that month, and
     # churns ON the date must not count as "expected before" it (the H(t-) boundary).

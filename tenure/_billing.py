@@ -247,3 +247,121 @@ def next_renewal_after(
         r = add_calendar_months(anchor, k * cycle_months)
         if r > as_of:
             return r
+
+
+# ---------------------------------------------------------------------------
+# Vectorized Gregorian calendar arithmetic (exact parity with add_calendar_months)
+# ---------------------------------------------------------------------------
+
+_DAYS_IN_MONTH = np.array([0, 31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31], dtype=np.int64)
+
+
+def civil_to_epoch_days(year: np.ndarray, month: np.ndarray, day: np.ndarray) -> np.ndarray:
+    """Exact Gregorian civil date ``(year, month, day)`` -> integer days since 1970-01-01."""
+    y = np.asarray(year, dtype=np.int64) - (np.asarray(month, dtype=np.int64) <= 2)
+    era = np.floor_divide(y, 400)
+    yoe = y - era * 400
+    m = np.asarray(month, dtype=np.int64)
+    mp = m + np.where(m > 2, -3, 9)
+    doy = (153 * mp + 2) // 5 + np.asarray(day, dtype=np.int64) - 1
+    doe = yoe * 365 + yoe // 4 - yoe // 100 + doy
+    return era * 146097 + doe - 719468
+
+
+def decompose_timestamps(
+    series: pd.Series | pd.DatetimeIndex,
+) -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
+    """Return ``(year, month, day, tod_days, epoch_days)`` arrays for a datetime sequence."""
+    dt = pd.DatetimeIndex(series)
+    year = dt.year.to_numpy(dtype=np.int64)
+    month = dt.month.to_numpy(dtype=np.int64)
+    day = dt.day.to_numpy(dtype=np.int64)
+    tod_days = (
+        dt.hour.to_numpy(dtype=np.float64) * 3600.0
+        + dt.minute.to_numpy(dtype=np.float64) * 60.0
+        + dt.second.to_numpy(dtype=np.float64)
+        + dt.microsecond.to_numpy(dtype=np.float64) * 1e-6
+    ) / 86400.0
+    epoch_days = civil_to_epoch_days(year, month, day).astype(np.float64) + tod_days
+    return year, month, day, tod_days, epoch_days
+
+
+def add_calendar_months_days(
+    a_year: np.ndarray,
+    a_month: np.ndarray,
+    a_day: np.ndarray,
+    a_tod: np.ndarray,
+    delta_months: np.ndarray | int,
+) -> np.ndarray:
+    """Vectorized float64 epoch-days for ``add_calendar_months(anchor, delta_months)``."""
+    total = (a_year * 12 + (a_month - 1)) + np.asarray(delta_months, dtype=np.int64)
+    new_year, m0 = np.divmod(total, 12)
+    new_month = m0 + 1
+    is_leap = ((new_year % 4 == 0) & (new_year % 100 != 0)) | (new_year % 400 == 0)
+    max_day = _DAYS_IN_MONTH[new_month] + ((new_month == 2) & is_leap)
+    new_day = np.minimum(a_day, max_day)
+    return civil_to_epoch_days(new_year, new_month, new_day).astype(np.float64) + a_tod
+
+
+def bracket_renewal_steps(
+    a_year: np.ndarray,
+    a_month: np.ndarray,
+    a_day: np.ndarray,
+    a_tod: np.ndarray,
+    c_months: np.ndarray,
+    target_days: np.ndarray,
+    *,
+    find: str,
+) -> np.ndarray:
+    """Vectorized exact renewal step index ``k`` for ``r(k) = anchor + k * c_months``.
+
+    ``find``:
+    - ``"first_gt"``: smallest integer ``k`` with ``r(k) > target_days``
+    - ``"last_le"``:  largest integer ``k`` with ``r(k) <= target_days``
+    - ``"last_lt"``:  largest integer ``k`` with ``r(k) < target_days``
+    """
+    a_days = civil_to_epoch_days(a_year, a_month, a_day).astype(np.float64) + a_tod
+    approx_months = np.floor((target_days - a_days) / 30.4375).astype(np.int64)
+    k = np.floor_divide(approx_months, c_months)
+
+    if find == "first_gt":
+        r = add_calendar_months_days(a_year, a_month, a_day, a_tod, k * c_months)
+        while True:
+            too_high = r > target_days
+            if not np.any(too_high):
+                break
+            k = np.where(too_high, k - 1, k)
+            r = add_calendar_months_days(a_year, a_month, a_day, a_tod, k * c_months)
+        while True:
+            need_inc = r <= target_days
+            if not np.any(need_inc):
+                break
+            k = np.where(need_inc, k + 1, k)
+            r = add_calendar_months_days(a_year, a_month, a_day, a_tod, k * c_months)
+        return k
+
+    if find == "last_le":
+        return (
+            bracket_renewal_steps(
+                a_year, a_month, a_day, a_tod, c_months, target_days, find="first_gt"
+            )
+            - 1
+        )
+
+    if find == "last_lt":
+        r = add_calendar_months_days(a_year, a_month, a_day, a_tod, k * c_months)
+        while True:
+            too_high = r >= target_days
+            if not np.any(too_high):
+                break
+            k = np.where(too_high, k - 1, k)
+            r = add_calendar_months_days(a_year, a_month, a_day, a_tod, k * c_months)
+        while True:
+            r_next = add_calendar_months_days(a_year, a_month, a_day, a_tod, (k + 1) * c_months)
+            can_inc = r_next < target_days
+            if not np.any(can_inc):
+                break
+            k = np.where(can_inc, k + 1, k)
+        return k
+
+    raise ValueError(f"Unknown find mode: {find!r}")

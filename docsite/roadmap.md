@@ -18,7 +18,7 @@ decides the 1.0 surface.
 | v0.3 | Time-varying data | Interval (start-stop) designs, time-varying Cox, immortal-time prevention, landmarking |
 | v0.4 | Validation | Out-of-time holdout, C-index, IPCW Brier / IBS, calibration |
 | v0.5 | Adoption | Left-truncation-aware log-rank, parametric survival, stratified Cox, hybrid curves, panel-aware cross-validation |
-| v0.9 | 1.0 candidate | API freeze review and stability policy, vectorized log-rank, example gallery, PyPI release; 0.9.1 adds per-customer residual LTV and fixes stratified Cox predictions; 0.9.2 adds margin schedules, the resubscriber walkthrough, and "not evaluated" audit results; 0.9.3 adds window-cut detection (TNR006) and fixes Cox prediction on new designs; 0.9.4 fixes Cox survival under delayed entry and six smaller review findings; 0.9.5 adds discrete billing-cycle models (`DiscreteHazard`, upfront vs. pro-rated LTV, `TNR007`, gallery walkthrough) and seven public-benchmark hardening fixes |
+| v0.9 | 1.0 candidate | API freeze review and stability policy, vectorized log-rank, example gallery, PyPI release; 0.9.1 adds per-customer residual LTV and fixes stratified Cox predictions; 0.9.2 adds margin schedules, the resubscriber walkthrough, and "not evaluated" audit results; 0.9.3 adds window-cut detection (TNR006) and fixes Cox prediction on new designs; 0.9.4 fixes Cox survival under delayed entry and six smaller review findings; 0.9.5 adds discrete billing-cycle models (`DiscreteHazard`, upfront vs. pro-rated LTV, `TNR007`, gallery walkthrough) and seven public-benchmark hardening fixes; 0.9.6 adds the T-04 real-data proof gallery page (Spanish motor insurance), `CoxPH.summary`, real-data correctness fixes (`churn_risk_scores`, `TNR004`, `TNR006`, `TNR007`), and 10x--80x vectorization across audits, `DiscreteHazard`, and Cox scoring |
 
 The [changelog](changelog.md) has the detail for each release.
 
@@ -47,11 +47,14 @@ People cancel and come back, and in streaming they do it a lot. The gallery page
 subscription is worth and what a customer is worth, comebacks included -- plus the comeback
 rate that quietly undercounts. Formal recurrent-event estimators stay after 1.0.
 
-### Evidence on real data
+### Evidence on real data -- shipped in 0.9.6
 
 The gallery leans on synthetic data with known truth, which is the only way to *prove* a
-correction is right. It needs a companion: a public dataset where the audit catches a real
-design problem, start to finish.
+correction is right. It now has a real-data companion:
+[Real data: Spanish motor insurance](gallery/spanish-motor-insurance.md) (53,502 real contracts,
+CC BY 4.0), where `TNR006` catches a genuine 35-year window cut (`2015-11-02`), `TNR007` catches
+real annual/semiannual renewal clustering, delayed entry cuts 5-year survivorship bias in half,
+and `DiscreteHazard` models the renewal spikes end to end.
 
 ### Saying plainly what the audit can and cannot see -- shipped in 0.9.2
 
@@ -74,7 +77,7 @@ The [Scope](scope.md#which-tool-for-which-problem) page now places Tenure next t
 scikit-survival, and the customer-lifetime-value libraries (PyMC-Marketing; lifetimes, now
 archived), with a note on when PyMC-Marketing's subscription model is the better fit.
 
-### Discrete billing-cycle models (with off-cycle churn and upfront vs. pro-rated LTV) -- built for pre-1.0 beta
+### Discrete billing-cycle models (with off-cycle churn and upfront vs. pro-rated LTV) -- shipped in 0.9.5
 
 Real subscriptions often bill on fixed, mixed cycles -- monthly, quarterly, semiannual, and
 annual -- where churn concentrates on renewal dates, accounts occasionally switch cycles or plans
@@ -99,9 +102,10 @@ freezes:
   payments in `residual_ltv`, and discounting fractional time to renewal.
 - **Exposure-aware billing-cycle audit check (`TNR007`)** comparing churn against observed renewal
   opportunities (reporting `not evaluated` when schedule alignment cannot be tested or dates are
-  heaped), plus the CI-executed gallery walkthrough
-  [Mixed billing cycles & upfront LTV](gallery/billing-cycles.md). Real-world billing pilot
-  feedback (T-07) and a real-data proof page (T-04) remain open gates before freezing 1.0.
+  heaped), plus the CI-executed gallery walkthroughs
+  [Mixed billing cycles & upfront LTV](gallery/billing-cycles.md) and
+  [Real data: Spanish motor insurance](gallery/spanish-motor-insurance.md). Real-world billing
+  pilot feedback (T-07) remains the open gate before freezing 1.0.
 
 ### Smaller items
 
