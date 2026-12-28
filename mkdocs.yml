@@ -77,6 +77,10 @@ nav:
       - The $10 mistake: gallery/the-ltv-gap.md
       - 3-year LTV from 2 years of data: gallery/three-year-ltv.md
       - Customers who come back: gallery/customers-who-come-back.md
+      - Is retention really improving?: gallery/is-retention-improving.md
+      - When one curve shape does not fit: gallery/stratified-cox.md
+      - Do upgraders really stay longer?: gallery/do-upgraders-stay-longer.md
+      - Is the model good enough?: gallery/validating-a-churn-model.md
       - Mixed billing cycles & upfront LTV: gallery/billing-cycles.md
       - Real data - Spanish motor insurance: gallery/spanish-motor-insurance.md
       - Real data - Telco churn: gallery/telco-churn.md

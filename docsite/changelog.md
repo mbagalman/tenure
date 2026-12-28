@@ -9,6 +9,15 @@ Audit check IDs (TNR001-TNR007, VAL001-VAL003) are a stable public contract acro
 
 ## [Unreleased]
 
+### Documentation
+
+- **Four new gallery walkthroughs** (T-09), each on synthetic data with known truth and executed
+  by the test suite: *Is retention really improving?* (cohort comparison and the log-rank test),
+  *When one curve shape does not fit every plan* (the proportional-hazards diagnostic and the
+  stratified Cox remedy), *Do upgraders really stay longer?* (immortal-time bias, `TNR004`,
+  time-varying Cox and landmarking), and *Is the model good enough to act on?* (out-of-time
+  validation end to end).
+
 ## [0.9.7] -- 2026-12-27
 
 Summary-table and scoring polish from review of 0.9.6. **Note the column rename on

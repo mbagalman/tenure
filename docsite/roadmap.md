@@ -110,8 +110,10 @@ freezes:
 ### Smaller items
 
 - Uniform `to_markdown` / `to_csv` on every report object.
-- More gallery pages: cohort retention with log-rank, Cox with the stratified remedy,
-  immortal time, validation end to end.
+- More gallery pages -- done: [cohort retention with log-rank](gallery/is-retention-improving.md),
+  [Cox with the stratified remedy](gallery/stratified-cox.md),
+  [immortal time](gallery/do-upgraders-stay-longer.md), and
+  [validation end to end](gallery/validating-a-churn-model.md).
 - Regularization control (`l1_ratio`) on Cox.
 - An audit check for churn dates manufactured from an inactivity rule ("90 days idle =
   churned"). Such a rule cannot label anyone in the last 90 days before the snapshot, so recorded
