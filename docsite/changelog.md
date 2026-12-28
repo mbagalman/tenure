@@ -9,6 +9,12 @@ Audit check IDs (TNR001-TNR007, VAL001-VAL003) are a stable public contract acro
 
 ## [Unreleased]
 
+## [0.9.7] -- 2026-12-27
+
+Summary-table and scoring polish from review of 0.9.6. **Note the column rename on
+`CoxPH.summary` and `DiscreteHazard.summary` below** -- code reading `ci_lower` / `ci_upper` must
+switch to `coef_ci_lower` / `coef_ci_upper`.
+
 ### Changed
 
 - **Explicit CI scales on `CoxPH.summary` and `DiscreteHazard.summary`:** Renamed `ci_lower` /
