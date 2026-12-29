@@ -502,7 +502,7 @@ class StudyDesign:
         Args:
             df: One row per subject. You own any cleaning/dedup upstream of this call.
             id_col: Column of unique subject (or subscription) ids. Duplicates are governed by
-                ``dedup_policy`` and, left unresolved, block the audit (FR-SD-7).
+                ``dedup_policy`` and, left unresolved, block the audit.
             origin_col: Signup/start date column. This is tenure ``t = 0``, kept distinct from
                 calendar time throughout.
             churn_date_col: Churn/cancel date column. A present-but-unparseable value raises; only
@@ -737,7 +737,7 @@ class StudyDesign:
         One row per (subject, interval); a subject's covariates may change between intervals.
         ``event_col`` is 1 only on the subject's terminal interval (if they churned). This reuses
         the canonical columns -- ``entry_tenure`` is the interval start, ``exit_tenure`` the
-        interval stop -- so KM and the business outputs consume it unchanged (DV3-1 / A1).
+        interval stop -- so KM and the business outputs consume it unchanged.
         Repeated ``id_col`` values are expected here (id-uniqueness is not enforced).
         """
         covariate_cols = list(covariate_cols or [])

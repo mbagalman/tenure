@@ -1,8 +1,8 @@
 """Cox Proportional Hazards (wraps lifelines) producing curves via the SurvivalFunction interface.
 
 Fit on a StudyDesign carrying ``covariate_cols``; predict survival at covariate profiles. The
-predicted curves are returned as a `SurvivalFunction`, so the v0.1 business-output and plotting
-layers consume Cox exactly like Kaplan-Meier (A3/A8) -- no rework. Delayed entry flows through.
+predicted curves are returned as a `SurvivalFunction`, so the business-output and plotting
+layers consume Cox exactly like Kaplan-Meier -- no rework. Delayed entry flows through.
 
 Cox curves carry point estimates only (no CI band) in v0.2; the GroupCurve CI bounds are set to
 the point estimate. Their support (last event time / at-risk) is taken from the training cohort,
@@ -528,7 +528,7 @@ class CoxPH:
 
         Returns a CoxDiagnosticReport (status pass/fail at ``threshold``) and emits a warning when
         any covariate fails (unless ``warn=False``). A fitted-model diagnostic, not a study-design
-        audit check (DV2-4).
+        audit check.
 
         Note: lifelines cannot compute Schoenfeld residuals for left-truncated (entry) fits, so the
         test refits without the entry column -- identical when there is no delayed entry, a close

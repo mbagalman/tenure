@@ -31,7 +31,7 @@ Spanish non-life insurer observed from **November 2015 through November 2018**. 
 Because the raw file has one row per policy annuity year, we sort chronologically and take each
 contract's earliest observed row for baseline covariates (`Premium`, `driver_age`, `channel`,
 `area_type`). Passing the raw multi-row table directly to `StudyDesign.from_event_dates` would be
-refused by Tenure's duplicate-ID guard (FR-SD-7).
+refused by Tenure's duplicate-ID guard.
 
 ```python
 import matplotlib.pyplot as plt

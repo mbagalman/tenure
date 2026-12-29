@@ -1,8 +1,9 @@
 # Risk modeling with Cox
 
-Kaplan-Meier answers "how is the cohort retaining?" Cox proportional hazards answers "**which**
-customers are at risk, and **why**?" You declare covariates on the study design, and Cox plugs into
-the same outputs as Kaplan-Meier.
+Kaplan-Meier estimates retention for a group. A Cox proportional hazards model
+compares churn rates for customers with different characteristics. Here we use
+plan and acquisition channel to rank risk. These associations alone cannot tell
+you whether changing a customer's plan would change their risk.
 
 ## Fit a Cox model
 
@@ -34,9 +35,8 @@ print(tenure.retention_at(curves, [90, 365]))
 print(tenure.rmst(curves, horizon=365))
 ```
 
-This is the [A3 estimator interface](../why-tenure.md) at work: N independent Kaplan-Meier fits and
-one Cox model evaluated at several profiles present an identical interface to `retention_at`,
-`rmst`, and `survival_weighted_ltv`.
+You can use the same functions to summarize Kaplan-Meier curves and Cox predictions
+at several profiles. Try `retention_at`, `rmst`, or `survival_weighted_ltv`.
 
 ## Per-customer churn-risk scores
 

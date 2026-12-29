@@ -1,9 +1,6 @@
-"""Matplotlib survival-curve plotting (FR-RC-6/7).
+"""Plot survival curves with confidence bands and optional numbers at risk.
 
-Single or grouped Kaplan-Meier curves with confidence bands, an optional ggsurvplot-style
-number-at-risk table aligned under the x-axis (D-S7), and a caveat stamp when the backing study
-had audit warnings that were bypassed (FR-RC-7). Matplotlib only in v0.1; the full theme system
-is deferred to v1.0.
+Supply an audit report or a guided result to display warnings on the plot.
 """
 
 from __future__ import annotations

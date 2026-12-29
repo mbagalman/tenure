@@ -48,8 +48,9 @@ def retention_at(
 def rmst(estimator, *, horizon: float, min_at_risk: int = DEFAULT_MIN_AT_RISK) -> pd.DataFrame:
     """Restricted Mean Survival Time through ``horizon``, per group.
 
-    No flat extrapolation past support: the integral runs to a per-group effective horizon
-    (FR-BO-2). ``truncated`` is True and ``effective_horizon`` < ``horizon`` when that bound bit.
+    Integration stops at each group's supported horizon. When that is shorter than
+    the requested ``horizon``, ``truncated`` is True and ``effective_horizon``
+    reports the limit used.
     """
     survival = as_survival(estimator)
     requested = float(horizon)

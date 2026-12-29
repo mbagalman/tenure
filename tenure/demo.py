@@ -1,6 +1,6 @@
 """The headline demo: the LTV dollar gap from mishandled left-truncation.
 
-This is the adoption hook. On the synthetic SVOD dataset (which excludes customers who churned
+On the synthetic SVOD dataset (which excludes customers who churned
 before the observation window opened -- a Window-Cut study), two pipelines are run that differ
 in EXACTLY one thing: whether delayed entry is modeled.
 
@@ -11,7 +11,7 @@ in EXACTLY one thing: whether delayed entry is modeled.
   each customer enters the risk set at their true tenure. This recovers the unbiased curve.
 
 The gap (naive_ltv - corrected_ltv) is the dollars a naive analysis would over-state per
-customer. It is deterministic for a given seed, so it doubles as a regression gate (NFR-CORR-3).
+customer. It is deterministic for a given seed.
 """
 
 from __future__ import annotations

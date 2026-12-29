@@ -1,4 +1,4 @@
-"""The pluggable audit-check registry (ROADMAP A4).
+"""The pluggable audit-check registry.
 
 Adding a check is additive: define an ``AuditCheck`` subclass, decorate it with
 ``@register``, and it is picked up by ``audit()`` -- no edits to the orchestrator.

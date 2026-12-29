@@ -1,4 +1,4 @@
-"""Period-correct survival-weighted LTV (FR-BO-3, formula D-S2).
+"""Period-correct survival-weighted LTV.
 
 Split the (effective) horizon into periods of length ``L`` (the margin's period expressed in
 the curve's time unit). Each period contributes ``M * S_bar_m * (1+d)^(-m) * width/L`` where
@@ -57,7 +57,7 @@ def survival_weighted_ltv(
     ``period_margin``. The survival curve does not know about prices: if a price change would
     itself move churn, this value does not include that response.
 
-    Period-correct by construction (FR-BO-3): the margin's ``period`` is reconciled against the
+    Period-correct by construction: the margin's ``period`` is reconciled against the
     curve's ``time_unit``, so a daily survival curve and a monthly margin are aligned for you --
     you cannot silently multiply a daily survival probability by a monthly margin.
 

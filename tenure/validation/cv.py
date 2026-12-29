@@ -1,4 +1,4 @@
-"""Panel-aware cross-validation: folds that never split a customer (DV4-7).
+"""Panel-aware cross-validation: folds that never split a customer.
 
 Naive k-fold on a survival panel scatters one customer's rows across train and test -- for
 interval (time-varying) designs that literally trains on a customer's early intervals and "predicts"
@@ -42,7 +42,7 @@ from tenure.validation.result import VAL003_PANEL_LEAKAGE, ValidationResult
 def ensure_panel_safe(*id_groups: Any) -> None:
     """Raise (citing VAL003) when any customer id appears in more than one of ``id_groups``.
 
-    The DV4-7 leakage guard for user-supplied splits: a customer split across train/test (or
+    The leakage guard for user-supplied splits: a customer split across train/test (or
     across folds) leaks their own outcome into training and silently inflates every metric.
     ``panel_folds`` calls this on every fold it builds; call it yourself on any split you
     construct by hand.
@@ -106,7 +106,7 @@ def _rebuild(design, rows: pd.DataFrame) -> StudyDesign:
 
 
 def panel_folds(design: Any, k: int = 5, *, seed: int = 0) -> list[tuple[StudyDesign, StudyDesign]]:
-    """Split a design into ``k`` cross-validation folds that never split a customer (DV4-7).
+    """Split a design into ``k`` cross-validation folds that never split a customer.
 
     Customer ids are shuffled deterministically (``seed``) and partitioned into ``k`` groups;
     fold ``i`` holds group ``i`` out as test and trains on the rest. Every row of a customer

@@ -1,17 +1,8 @@
-# Scope: when to use Tenure (and when not to)
-
-Tenure is deliberately focused. Using it outside its scope will not error -- it will hand you a
-confident, wrong number, which is exactly the failure mode the library exists to prevent. So the
-single most important thing to get right before you start is whether your churn problem is the kind
-Tenure models.
+# When to use Tenure
 
 ## The one question that decides it
 
-**Is there an observable, unambiguous moment the customer relationship ends?**
-
-This is the *contractual vs. non-contractual* distinction from the survival-analysis and customer-lifetime-value
-literature, and it -- not billing cadence, industry, or data volume -- is what determines whether
-Tenure is the right tool.
+**Can you identify the date a customer relationship ends?**
 
 - **Yes, there is a real end event** (a cancellation, a non-renewal, an account closure, a
   disconnect): your churn is **contractual**. Tenure is built for this.

@@ -1,4 +1,4 @@
-"""Hybrid (spliced) survival curves: empirical where you have data, modeled beyond (A12).
+"""Hybrid (spliced) survival curves: empirical where you have data, modeled beyond.
 
 Kaplan-Meier is the honest choice inside your data window; a fitted model is the principled way
 past it. A hybrid curve gives you both: the EMPIRICAL curve up to its supported horizon (the
@@ -54,7 +54,7 @@ def _as_survival(estimator) -> SurvivalFunction:
 class HybridGroupCurve(GroupCurve):
     """One group's spliced curve: empirical to ``boundary``, conditional model tail beyond.
 
-    Carries the per-segment provenance A12 requires: ``boundary`` (the splice tenure),
+    Records the inputs for each segment: ``boundary`` (the splice tenure),
     ``empirical`` and ``modeled`` (the source curves), and ``scale`` (the continuity anchor
     ``S_emp(boundary) / S_mod(boundary)`` applied to the tail). The inherited array fields are a
     materialized rendering for plotting; queries evaluate the segments directly.

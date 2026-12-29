@@ -1,10 +1,10 @@
-"""Calibration (reliability) of predicted survival at a horizon (v0.4 Slice 4, A10/DV4-9).
+"""Calibration (reliability) of predicted survival at a horizon.
 
 For a chosen ``horizon`` on the eval clock, each test subject gets a predicted survival probability;
 subjects are grouped into quantile bins of that prediction, and within each bin the OBSERVED
 survival is the Kaplan-Meier estimate at the horizon (so right-censoring is handled, not ignored). A
 well-calibrated model lands on the diagonal -- predicted == observed. Returns a ``ValidationResult``
-the reporting layer plots; compute stays separate from the plot (A10).
+the reporting layer plots; compute stays separate from the plot.
 """
 
 from __future__ import annotations

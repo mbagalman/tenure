@@ -1,18 +1,14 @@
 # Why Tenure?
 
-## The problem is the study design, not the estimator
+## Who counts as being at risk?
 
-Survival analysis has excellent open-source estimators. [`lifelines`](https://lifelines.readthedocs.io/)
-and [`scikit-survival`](https://scikit-survival.readthedocs.io/) implement Kaplan-Meier, Cox
-proportional hazards, and much more, correctly. If your only problem is "fit a Kaplan-Meier curve
-to a clean risk set," those libraries are complete and Tenure has nothing to add. (For how Tenure
-sits next to them and next to the customer-lifetime-value libraries, see
-[Which tool for which problem](scope.md#which-tool-for-which-problem).)
+A retention curve depends on who could have churned at each point in time.
+For example, if your billing export starts in January, a customer who joined
+the previous June may already have seven months of tenure. Using those seven
+months as observed churn-free time can inflate estimated retention.
 
-But in business churn analysis the risk set is almost never clean to begin with, and *building*
-it correctly -- the study design -- is the error-prone part those libraries leave entirely to you.
-The math is right; the inputs are quietly wrong; the output looks plausible. That is the worst
-failure mode, because nothing complains.
+Tenure helps you define the risk set and check it before using estimators
+such as Kaplan-Meier and Cox. See [which tool fits your problem](scope.md#which-tool-for-which-problem).
 
 ## The biases that hide in business churn data
 
@@ -31,12 +27,11 @@ The fix is delayed entry (left-truncation handling): each such customer enters t
 tenure they were first observed, not at tenure zero. Notice what makes this bias dangerous: the
 missing churns leave no rows. Sometimes their absence still shows -- no churn at all before some
 date, while thousands of customers were active -- and Tenure reports that evidence
-([TNR006](audit-catalog.md#tnr006-event-history-gap)). But a cut can leave no trace, so detection
-is a bonus, not the safeguard. The safeguard ([TNR001](audit-catalog.md)) *forces the question*: tell it when your records begin and it counts the customers who signed up
-earlier and asks whether their early churns were recorded. Say no and the biased design will not
-run until delayed entry is modeled. Say nothing and the report lists the check as *not
-evaluated* rather than passing it. The answer has to come from you -- typically from whoever
-knows when the billing system or warehouse started keeping history.
+([TNR006](audit-catalog.md#tnr006-event-history-gap)). A gap can also leave no trace. [TNR001](audit-catalog.md)
+asks about customers who signed up before the observation window. If their
+earlier cancellations are missing, model delayed entry. If the observation
+window itself is unknown, the audit may leave the check unevaluated.
+Confirm the coverage dates with whoever manages your billing records.
 
 ### Time-origin confusion
 
@@ -60,25 +55,17 @@ Classifying customers by a *future-looking* attribute -- "ever upgraded," "ever 
 support" -- credits the eventual-upgraders with all the person-time *before* they upgraded, during
 which they could not yet have the attribute and (often) could not yet have churned. This fabricates
 a protective effect out of nothing. Tenure *warns* about the signature in a static design
-([TNR004](audit-catalog.md)) and *structurally prevents* it once you move to a
-[time-varying design](tutorials/time-varying.md), where the attribute is encoded `0` before the
-event and `1` after.
+([TNR004](audit-catalog.md)). In a [time-varying design](tutorials/time-varying.md),
+record the attribute as `0` before the event and `1` after it.
 
 ## What Tenure adds
 
-Tenure is a **hybrid** library by deliberate design (see the project's architecture decisions):
+Tenure combines survival estimators from [lifelines](https://lifelines.readthedocs.io/)
+with a study-design audit, lifetime value calculations, and out-of-time validation.
+[`RetentionStudy.run()`](tutorials/your-data.md) audits automatically. When using
+estimators directly, call `tenure.audit(study)` before fitting.
 
-- It **wraps** the mature estimators (`lifelines`) rather than reinventing them. The math is not
-  the value.
-- It **builds the gap**: explicit study-design semantics, a pluggable bias audit with stable
-  public check IDs, period-correct LTV, and out-of-time validation.
-
-The audit is the hero feature. It runs *before* any number is returned, speaks plain language,
-blocks the dangerous designs by default, and -- importantly -- stays quiet on a correctly designed
-cohort. That last property ("no crying wolf") is a tested guarantee: a clean cohort returns
-all-pass, zero warnings.
-
-Be clear about what kind of tool it is. Some checks read signatures straight from the data
+Some checks read signatures straight from the data
 (origins piled up on the window start, a covariate that only appears late in tenure, statuses
 with no declared meaning, a stretch of history with no recorded churn). Others hinge on facts no table contains, such as when event recording
 began. For those, the audit's job is to make the question impossible to skip, not to answer it.
@@ -87,7 +74,7 @@ is which.
 
 ## What Tenure is not (yet)
 
-Tenure's beachhead is **contractual subscription businesses** (streaming/SVOD-like), where churn is
+Tenure focuses on **contractual subscriptions** such as streaming services, where churn is
 observed directly. It is intentionally focused (see [Scope](scope.md) for the full boundary and the
 one question that decides whether Tenure fits your problem):
 

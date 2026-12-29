@@ -1,10 +1,10 @@
-"""Discrete-time hazard estimator (T-20): pure numpy/scipy Newton-IRLS.
+"""Discrete-time hazard estimator: pure numpy/scipy Newton-IRLS.
 
 Fits discrete-time complementary log-log (``"cloglog"``) and logistic (``"logit"``) hazard models
 on compact ``StudyDesign`` objects (single-spell or interval, with or without
 ``billing_cycle_col``) by expanding internally via :func:`expand_person_period`.
 
-Key guarantees (DB-4, Canonical Renewal-Timestamp Rule):
+Renewal timing:
 - **Zero new dependencies:** pure ``numpy`` + ``scipy.linalg`` + ``scipy.stats``.
 - **Exact two-component likelihood:** point-in-time renewal opportunities
   (``is_renewal_period == 1``, ``exposure == 1``) are separated from partial-exposure off-cycle
@@ -810,7 +810,7 @@ class DiscreteHazard:
     def _check_structural_degeneracies(
         self, mat: _DesignMatrix, y: np.ndarray, periods: np.ndarray
     ) -> None:
-        """Enforce DB-4 degeneracy contract before running Newton-IRLS."""
+        """Check for degenerate data before running Newton-IRLS."""
         if self.penalizer > 0.0:
             return
 
@@ -1450,7 +1450,7 @@ class DiscreteHazard:
         held constant going forward (no post-cutoff switch leakage). Pass ``future_schedule``
         (a ``(when, new_cycle)`` sequence or ``{profile_or_id: [(when, new_cycle), ...]}`` map)
         to evaluate an explicit known or assumed future cadence switch; each switch resets the
-        renewal anchor to the switch date per DB-2.
+        renewal anchor to the switch date.
 
         Curves carry point estimates only (``ci_lower == ci_upper == survival``), matching
         :class:`CoxPH` and :class:`ParametricSurvival`. ``support_end`` on each ``GroupCurve``

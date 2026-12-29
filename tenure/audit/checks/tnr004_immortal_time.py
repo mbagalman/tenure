@@ -1,6 +1,6 @@
 """TNR004 -- Immortal-time / future-looking covariate (data-driven, WARN only).
 
-For each grouping covariate, a quantile-based shift test (D-S5): the baseline level is the one
+For each grouping covariate, a quantile-based shift test: the baseline level is the one
 with the lowest minimum tenure (earliest-available); any other viable level whose minimum tenure
 clears the baseline's 10th percentile AND an absolute floor cannot contain early churners -- a
 signature consistent with conditioning on future survival (immortal-time bias).

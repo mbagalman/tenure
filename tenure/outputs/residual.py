@@ -1,4 +1,4 @@
-"""Per-customer residual LTV: what each CURRENT customer is worth from here on (T-01).
+"""Per-customer residual LTV: what each CURRENT customer is worth from here on.
 
 Cohort LTV (``survival_weighted_ltv``) answers "what is a new signup worth": it integrates the
 survival curve from tenure 0. A customer who is still subscribed at tenure ``t0`` is a different
@@ -148,7 +148,7 @@ def residual_ltv(
         discount_rate: Per-period discount rate; period ``m`` from today is discounted by
             ``(1 + discount_rate) ** (-m)``. Default ``0.0``.
         period: The margin's period -- ``"day"``, ``"week"``, ``"month"``, ``"quarter"``,
-            ``"semiannual"``, or ``"year"`` -- reconciled against the time unit (FR-BO-3).
+            ``"semiannual"``, or ``"year"`` -- reconciled against the time unit.
         by: Grouping column(s) mapping each customer to a curve of a grouped estimator. Not
             needed for a single-curve estimator, a Cox model, or a ``DiscreteHazard`` model.
         min_at_risk: Minimum at-risk count for a tenure to count as supported.

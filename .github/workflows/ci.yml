@@ -41,9 +41,9 @@ jobs:
       - name: Install docs and build tools
         run: |
           python -m pip install --upgrade pip
-          pip install -e ".[docs]" build twine
-      - name: Build docs (strict)
-        run: mkdocs build --strict
+          pip install -e ".[docs]" build twine pytest
+      - name: Build docs (strict) and check rendered pages
+        run: pytest tests/test_documentation.py::test_public_site
       - name: Build sdist and wheel
         run: python -m build
       - name: Check package metadata

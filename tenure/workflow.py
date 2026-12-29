@@ -3,7 +3,7 @@
 `RetentionStudy.from_*().run()` builds a StudyDesign, runs the audit FIRST (raising under
 ``strictness='block'`` before any number is computed; warning under ``'warn'`` and proceeding),
 fits Kaplan-Meier, and bundles everything into a `RetentionResult`. The workflow calls the same
-primitives it exposes, so its numbers are identical to the low-level path (NFR-API-1).
+primitives it exposes, so its numbers are identical to the low-level path.
 """
 
 from __future__ import annotations
@@ -62,7 +62,7 @@ class RetentionResult:
         )
 
     def summary(self, *, period_margin, ltv_horizon, **kwargs):
-        """A SummaryReport, with this run's audit verdict attached for provenance (FR-BO-5)."""
+        """A SummaryReport, with this run's audit verdict attached for provenance."""
         return summarize(
             self._estimator,
             period_margin=period_margin,

@@ -6,9 +6,9 @@ contacts, promos. A static analysis that classifies customers by a *future-looki
 invents a protective effect out of nothing. This is **immortal-time bias**, and it is one of the
 most common silent errors in churn modeling.
 
-v0.3 fixes it at the data model: an interval (counting-process) schema where covariates vary per
-interval, consumed by a `TimeVaryingCox`. The future-looking attribute is encoded `0` before it
-happens and `1` after, so it cannot leak future survival.
+Split each customer's history into intervals. Record the status known at the start
+of each interval, such as `0` before an upgrade and `1` afterward. The
+`TimeVaryingCox` model then uses the appropriate status at each point in time.
 
 ## See the bias, then the fix
 
@@ -23,14 +23,42 @@ print(f"corrected (time-varying)     HR: {result['corrected_hazard_ratio']:.3f}"
 In this synthetic data the upgrade truly has **no effect** (true hazard ratio = 1.0). The naive
 static model reports `HR ~ 0.62`, a fabricated 38% protective effect. The time-varying model
 recovers `HR ~ 1.02`. And the audit behaves accordingly: the naive design **warns**
-[TNR004](../audit-catalog.md), while the interval design **passes** it -- the bias structurally
-cannot occur.
+[TNR004](../audit-catalog.md), while the interval design passes. You still need to
+check that each row contains only information available at that time.
 
 ## Build an interval design
 
-The third study-design constructor, `from_intervals`, takes a panel with one row per
-customer-interval. Covariates may differ on each row; the event is terminal (it can only happen on
-a customer's last interval):
+Here is a second simulated cohort. Everyone starts on the same day. On day 60,
+a random subset of active customers upgrades. Split their records at that point.
+Only the final interval can contain a cancellation.
+
+```python
+import numpy as np
+import pandas as pd
+
+signup = pd.Timestamp("2025-01-01")
+rng = np.random.default_rng(7)
+rows = []
+for customer in range(500):
+    lifetime = int(rng.exponential(260)) + 1
+    end = min(lifetime, 365)
+    upgraded = end > 60 and rng.random() < 0.5
+    if upgraded:
+        rows.append((customer, 0, 60, 0, 0))
+    rows.append((customer, 60 if upgraded else 0, end, int(upgraded), int(lifetime <= 365)))
+
+def make_panel(rows):
+    frame = pd.DataFrame(rows, columns=["customer_id", "start", "end", "upgraded", "churned"])
+    frame["signup_date"] = signup
+    frame["period_start"] = signup + pd.to_timedelta(frame["start"], unit="D")
+    frame["period_end"] = signup + pd.to_timedelta(frame["end"], unit="D")
+    return frame
+
+panel = make_panel(rows)
+print(panel.head())
+```
+
+The two intervals for an upgrader share a boundary. This leaves no gap or overlap.
 
 ```python
 study = tenure.StudyDesign.from_intervals(
@@ -40,7 +68,7 @@ study = tenure.StudyDesign.from_intervals(
     interval_start_col="period_start",
     interval_end_col="period_end",
     event_col="churned",
-    covariate_cols=["plan", "monthly_usage", "promo_active"],   # may change each interval
+    covariate_cols=["upgraded"],   # may change each interval
 )
 ```
 
@@ -51,6 +79,7 @@ keep working.
 ## Fit the time-varying Cox
 
 ```python
+print(tenure.audit(study).to_markdown())
 tv = tenure.TimeVaryingCox().fit(study)
 print(tv.summary)                # covariate, coef, hazard_ratio, p_value
 print(tv.risk_scores().head())   # per-interval, time-varying partial hazard ratio
@@ -63,11 +92,13 @@ single-subject interval design and call `predict_survival`. The result is a
 [`SurvivalFunction`](../reference/estimators.md) the business outputs consume directly:
 
 ```python
+# A hypothetical upgrade on day 60, followed through day 365.
+one_customer_panel = make_panel([(1, 0, 60, 0, 0), (1, 60, 365, 1, 0)])
 path = tenure.StudyDesign.from_intervals(
     one_customer_panel,
     id_col="customer_id", origin_col="signup_date",
     interval_start_col="period_start", interval_end_col="period_end",
-    event_col="churned", covariate_cols=["plan", "monthly_usage", "promo_active"],
+    event_col="churned", covariate_cols=["upgraded"],
 )
 curve = tv.predict_survival(path)
 print(tenure.rmst(curve, horizon=365))
@@ -85,6 +116,7 @@ that `CoxPH` or `KaplanMeier` consume unchanged:
 
 ```python
 landmarked = tenure.landmark(study, landmark_time=90)
+tenure.audit(landmarked)
 cox = tenure.CoxPH().fit(landmarked)
 ```
 

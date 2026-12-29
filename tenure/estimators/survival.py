@@ -1,12 +1,12 @@
-"""The multi-group survival function -- the interface the business layer consumes (A3/A6).
+"""The multi-group survival function -- the interface the business layer consumes.
 
 Any estimator that can produce per-group step curves (Kaplan-Meier now; Cox, parametric, or
 time-varying later) builds one of these. Queries return tidy long frames keyed by a string
-``group`` label, never pandas-index-keyed objects (D-S1).
+``group`` label, never pandas-index-keyed objects.
 
 A ``GroupCurve`` also carries the support information the business layer needs -- the last
 observed event time and the number-at-risk over time -- so RMST/LTV can compute a per-group
-effective horizon (FR-BO-2, TNR005) and integrate the curve exactly.
+effective horizon (TNR005) and integrate the curve exactly.
 """
 
 from __future__ import annotations
@@ -80,7 +80,7 @@ class GroupCurve:
         return float(total)
 
     def effective_horizon(self, requested: float, min_at_risk: int) -> float:
-        """Largest horizon with adequate support (FR-BO-2): min of the requested horizon, the
+        """Largest horizon with adequate support: min of the requested horizon, the
         last observed event time, and the last tenure where at-risk >= ``min_at_risk``.
 
         The last-event-time cap binds only when events were actually observed. An all-censored

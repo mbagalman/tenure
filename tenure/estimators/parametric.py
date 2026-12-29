@@ -6,7 +6,7 @@ distribution is defined at every tenure, so it gives a principled projection bey
 (e.g. a 3-year LTV from 1 year of history) and a readable hazard shape (Weibull ``rho > 1`` =>
 rising churn hazard, ``< 1`` => falling, ``== 1`` => memoryless/exponential).
 
-This estimator presents the SAME multi-group ``SurvivalFunction`` interface as Kaplan-Meier (A3), so
+This estimator presents the SAME multi-group ``SurvivalFunction`` interface as Kaplan-Meier, so
 ``retention_at`` / ``rmst`` / ``survival_weighted_ltv`` / ``plot_survival`` consume it unchanged --
 the only difference is that its ``effective_horizon`` is the *requested* horizon (the model
 extrapolates by design) rather than the KM support cap.

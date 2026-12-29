@@ -1,7 +1,7 @@
 # Business outputs
 
-Retention, RMST, LTV, scoring, and the bundled summary. Each consumes the survival-function
-interface (not estimator internals) and carries audit provenance.
+Retention, RMST, LTV, scoring, and the bundled summary. Pass `audit_report` to
+`summarize` to include the audit findings in your report.
 
 ## Retention and RMST
 

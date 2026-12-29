@@ -26,6 +26,18 @@ python -m venv .venv
 pip install -e ".[dev,docs]"
 ```
 
+## Documentation
+
+Write user guides and release notes in `docsite/`. MkDocs also publishes Python docstrings
+in the API reference. Keep public check IDs such as `TNR001` and `VAL001`, and leave internal
+task IDs, requirements, and planning notes in the ignored `docs/` directory. Keep development
+instructions here. The README is also the package description on PyPI.
+
+Run `mkdocs serve` to preview the site at http://127.0.0.1:8000. Run
+`pytest tests/test_documentation.py tests/test_gallery.py` to check the examples and
+rendered documentation. Each tutorial and the README must run from top to bottom in a
+fresh namespace. Use synthetic data for runnable examples.
+
 ## Running checks locally
 
 Run the full check suite before opening a pull request:

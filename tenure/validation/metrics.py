@@ -108,7 +108,7 @@ def _discrete_conditional_survival_matrix(
 
 
 def _subject_risk(model, test_cohort, horizon, *, future_schedule: Any = None) -> np.ndarray:
-    """Per-subject risk (higher => churns sooner), dispatched by model type (A3)."""
+    """Per-subject risk (higher => churns sooner), dispatched by model type."""
     if isinstance(model, np.ndarray | list | pd.Series):
         if future_schedule is not None:
             raise TenureValidationError("future_schedule is only supported for DiscreteHazard.")
@@ -166,7 +166,7 @@ def concordance(
     horizon: float | None = None,
     future_schedule: Any = None,
 ) -> ValidationResult:
-    """Harrell's concordance index (C-index) of ``model`` on a held-out ``TestCohort`` (DV4-6).
+    """Harrell's concordance index (C-index) of ``model`` on a held-out ``TestCohort``.
 
     ``model`` is a fitted Cox-family estimator, a ``DiscreteHazard`` (requires ``horizon=...`` on
     the post-cutoff eval clock because renewal timing makes risk horizon-dependent), a
@@ -302,7 +302,7 @@ def _condition_curve(curve, starts, times) -> tuple[np.ndarray, int]:
 def _conditional_survival_matrix(
     model, test_cohort, times, *, future_schedule: Any = None
 ) -> tuple[np.ndarray, int]:
-    """(n_test, n_times) predicted survival on the eval clock, dispatched by model type (A3)."""
+    """(n_test, n_times) predicted survival on the eval clock, dispatched by model type."""
     if isinstance(model, DiscreteHazard):
         return _discrete_conditional_survival_matrix(
             model, test_cohort, times, future_schedule=future_schedule

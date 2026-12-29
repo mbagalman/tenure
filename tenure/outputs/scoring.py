@@ -1,4 +1,4 @@
-"""Individual churn-risk scoring & ranking (v0.2; DV2-3).
+"""Individual churn-risk scoring & ranking.
 
 `churn_risk_scores` turns a fitted Cox model into a per-customer risk table -- the first
 prediction output. It carries the audited-design provenance, like SummaryReport.

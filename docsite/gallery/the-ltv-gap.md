@@ -177,6 +177,6 @@ unavoidable -- and here, it could also point at the date the records began.
 ## Where to go next
 
 - [Quickstart](../tutorials/quickstart.md) -- the same flow, condensed.
-- [The bias audit](../audit-catalog.md) -- everything TNR001-TNR006 catch.
+- [The bias audit](../audit-catalog.md) -- everything TNR001-TNR007 catch.
 - [A 3-year LTV from 2 years of data](three-year-ltv.md) -- the opposite problem: horizons your
   data cannot reach.

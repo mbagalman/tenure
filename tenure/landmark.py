@@ -1,4 +1,4 @@
-"""Landmarking (DV3-5, A5): build a static landmark dataset from an interval design.
+"""Landmarking: build a static landmark dataset from an interval design.
 
 Landmark analysis is the *static-model* way to avoid immortal-time bias: pick a landmark tenure
 ``L``, keep only subjects still at risk at ``L``, fix each subject's covariates to their value AS OF
@@ -6,7 +6,7 @@ Landmark analysis is the *static-model* way to avoid immortal-time bias: pick a 
 The result is a single-interval ``StudyDesign`` that Kaplan-Meier / CoxPH consume unchanged -- a
 complement to the time-varying Cox, useful when a one-number-per-subject covariate is wanted.
 
-This keeps the dual clock honest (A5): the landmark is on the *tenure* clock, and any calendar- or
+This keeps the dual clock honest: the landmark is on the *tenure* clock, and any calendar- or
 behavior-derived covariate simply rides the interval rows and is read off as of the landmark.
 """
 

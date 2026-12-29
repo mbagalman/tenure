@@ -1,6 +1,6 @@
 # Validation
 
-The out-of-time validation layer (v0.4): a temporal split plus discrimination, accuracy, and
+Evaluate future predictions with a temporal split and discrimination, accuracy, and
 calibration metrics. See the [validation tutorial](../tutorials/validation.md) for a walkthrough.
 
 ## Temporal split

@@ -1,4 +1,4 @@
-"""Nelson-Aalen cumulative hazard estimator (wraps lifelines; deferred v0.1 FR-RC-5).
+"""Nelson-Aalen cumulative hazard estimator (wraps lifelines).
 
 A hazard analogue of the survival side: a multi-group `CumulativeHazardFunction` queried with a
 tidy long frame, so it composes with `plot_cumulative_hazard` the same way KM composes with

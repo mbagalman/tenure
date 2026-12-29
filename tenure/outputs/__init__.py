@@ -1,6 +1,6 @@
 """Business outputs: retention at horizons, RMST, survival-weighted LTV, and a summary report.
 
-All consume the backend-neutral SurvivalFunction (A8), never estimator internals.
+All consume the backend-neutral SurvivalFunction, never estimator internals.
 """
 
 from __future__ import annotations

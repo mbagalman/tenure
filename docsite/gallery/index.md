@@ -1,11 +1,7 @@
 # Example gallery
 
-Complete, runnable analyses -- each one a story with a beginning (a business question), a
-middle (the trap the audit catches), and an end (the corrected number, checked against ground
-truth where the data is synthetic).
-
-Every code block on these pages is executed by the test suite on every commit, so the gallery
-cannot silently rot.
+Choose an analysis by business question. Synthetic examples run with Tenure alone.
+The two real-data examples include instructions for obtaining their datasets.
 
 | Example | What it teaches |
 |---|---|

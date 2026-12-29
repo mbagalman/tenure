@@ -43,7 +43,7 @@ def _billing_meta(data, sub: pd.DataFrame) -> tuple[str | None, int | None]:
     """Infer ``(billing_cycle, cycle_months)`` for a fitted group subset.
 
     Returns ``("__mixed__", None)`` when the group pools heterogeneous billing cycles from
-    ``data.billing_cycle_col`` so upfront LTV refuses silent pooled valuation (DB-5).
+    ``data.billing_cycle_col`` so upfront LTV refuses silent pooled valuation.
     """
     col = getattr(data, "billing_cycle_col", None)
     if col is None or col not in sub.columns or sub.empty:

@@ -1,9 +1,8 @@
 # Out-of-time validation
 
-A model that fits the past can still fail on the future. v0.4 evaluates predictions the **honest**
-way -- out-of-time -- and makes the biased way (a random split that leaks future information) hard
-to do by accident. Validation is a separate layer that operates over predictions plus a held-out
-design; it never reaches into estimator internals.
+Train on earlier data and check predictions against later outcomes. A random split
+can leak future information into training. Here you will check risk rankings,
+probability errors, and calibration. See the [glossary](../glossary.md) for metric definitions.
 
 ## Setup
 

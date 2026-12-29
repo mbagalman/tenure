@@ -1,52 +1,24 @@
 # Installation
 
-## Requirements
-
-- Python **3.10 or newer**
-- The core runtime dependencies are installed automatically: `pandas`, `numpy`, `scipy`,
-  [`lifelines`](https://lifelines.readthedocs.io/), and `matplotlib`.
-
-Tenure is **DataFrame-pure**: it takes a pandas DataFrame in and returns tidy, backend-neutral
-result objects. You own reading and writing your own data.
-
-## Install
+Use Python 3.10 or newer. Run this command in the environment where you will analyze your data.
 
 ```bash
-pip install tenure
+python -m pip install tenure
 ```
 
-Or install from source:
+Pip installs pandas, NumPy, SciPy, lifelines, and Matplotlib automatically.
 
-```bash
-git clone https://github.com/mbagalman/tenure.git
-cd tenure
-pip install -e .
-```
+## Verify your installation
 
-## Optional dependency groups
-
-```bash
-pip install -e ".[dev]"    # pytest + ruff, for running the test suite and linter
-pip install -e ".[docs]"   # mkdocs-material + mkdocstrings, to build this documentation
-```
-
-## Verify your install
+Run the following in a Python session or notebook in the same environment.
 
 ```python
 import tenure
-print(tenure.__version__)            # 0.9.7
 
-# Run the built-in demo end to end -- no data of your own needed.
+print(tenure.__version__)
 result = tenure.naive_vs_corrected_demo()
-print(result["ltv_dollar_diff"])     # 10.35
+print(f"${result['ltv_dollar_diff']:.2f}")  # $10.35
 ```
 
-If that prints without error, you are ready for the [quickstart](tutorials/quickstart.md).
-
-## Building these docs locally
-
-```bash
-pip install -e ".[docs]"
-mkdocs serve        # live-reloading preview at http://127.0.0.1:8000
-mkdocs build        # static site into ./site
-```
+The demo uses simulated data. Continue to the [quickstart](tutorials/quickstart.md)
+to understand the difference, or [load your own data](tutorials/your-data.md).

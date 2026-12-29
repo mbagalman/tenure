@@ -1,6 +1,6 @@
 """The study-design audit: run every registered check and surface findings.
 
-Surfacing contract (FR-BA-9): under ``strictness='block'`` a blocking finding raises
+Under ``strictness='block'`` a blocking finding raises
 ``AuditBlockedError`` *before* any number is computed. Under ``strictness='warn'`` blocking
 findings are downgraded to warnings and the report is returned. The library never prints.
 """
@@ -24,18 +24,13 @@ __all__ = ["audit", "AuditReport", "CheckResult", "Status"]
 def audit(design: StudyDesign, *, strictness: str = "block") -> AuditReport:
     """Audit a :class:`~tenure.study_design.StudyDesign` and return an :class:`AuditReport`.
 
-    The hero entry point: run every registered design-time check (TNR001-TNR004, TNR006) against a
-    design *before* any number is computed, classifying it block / warn / pass. Call this on your
-    design before fitting.
+    Run design-time checks TNR001-TNR004, TNR006, and TNR007 before fitting.
+    The guided RetentionStudy.run() calls this automatically. When fitting an
+    estimator directly, call audit(design) yourself.
 
-    Under the default ``strictness="block"`` a blocking finding raises
-    :class:`~tenure.exceptions.AuditBlockedError` immediately -- the dangerous design is the one
-    that does not run. A clean (non-blocking) return marks the design audited so estimators may
-    materialize it; a blocked design stays unfittable even if you catch the error, so a block cannot
-    be bypassed. The library never prints -- render findings with :meth:`AuditReport.to_markdown`.
-
-    A correctly designed cohort returns all-pass with zero warnings ("no crying wolf") -- a tested
-    guarantee, not an aspiration.
+    A blocking finding raises AuditBlockedError by default. Catching the exception
+    leaves the design blocked. Review warnings and checks that could not run with
+    AuditReport.to_markdown().
 
     What the audit can and cannot see: the checks read the data plus what you *declare* on the
     design. Some biases leave no trace in a single table -- above all, whether your churn records
@@ -46,8 +41,8 @@ def audit(design: StudyDesign, *, strictness: str = "block") -> AuditReport:
     Args:
         design: The :class:`~tenure.study_design.StudyDesign` to check.
         strictness: ``"block"`` (default) raises ``AuditBlockedError`` on any blocking finding;
-            ``"warn"`` downgrades blocking findings to warnings and returns the report (charts then
-            carry a caveat stamp, FR-RC-7). Any other value raises ``ValueError``.
+            ``"warn"`` converts blocks to warnings. Pass the returned report
+            to plot_survival to display warnings. Any other value raises ``ValueError``.
 
     Returns:
         An :class:`AuditReport`: checks that ran in ``results``, checks that could not run for

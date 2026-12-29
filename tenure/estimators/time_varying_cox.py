@@ -143,7 +143,7 @@ class TimeVaryingCox:
         )
 
     def predict_survival(self, path, *, label: str = "path") -> SurvivalFunction:
-        """Survival curve for one hypothetical customer's covariate PATH (DV3-4).
+        """Survival curve for one hypothetical customer's covariate PATH.
 
         ``path`` is a single-subject interval ``StudyDesign`` (built with ``from_intervals``) whose
         rows give the covariate values over contiguous tenure intervals from 0. The curve integrates
@@ -153,7 +153,7 @@ class TimeVaryingCox:
         to the proportional-hazards ``S0(t) ** exp(beta^T x)`` (reference-matched). The curve is a
         point estimate (no CI band, like static Cox) and is truncated at the path's last stop -- no
         extrapolation beyond where the path defines covariates. Returned as a ``SurvivalFunction``,
-        so the v0.1 business outputs (retention/RMST/LTV) consume it unchanged (A3/A8).
+        so you can calculate retention, RMST, and LTV from the resulting curve.
         """
         self._require_fitted()
         if not getattr(path, "interval", False):

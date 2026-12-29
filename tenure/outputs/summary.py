@@ -1,4 +1,4 @@
-"""SummaryReport: a self-documenting retention + LTV summary (FR-BO-4/5).
+"""SummaryReport: a self-documenting retention + LTV summary.
 
 Metadata (units, horizons, currency, period, effective horizons, audit verdict) lives on the
 report object -- not jammed into DataFrame cells -- so a stakeholder reading the table never

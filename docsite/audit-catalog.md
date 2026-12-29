@@ -1,31 +1,24 @@
 # The bias audit
 
-The audit is Tenure's hero feature. You build a [`StudyDesign`](reference/study-design.md), then
-call [`audit`](reference/audit.md) on it *before* fitting anything. The audit runs a registry of
-checks with **stable, versioned public IDs** and returns a human-readable
-[`AuditReport`](reference/audit.md) classifying the design as block / warn / pass -- and listing,
-as *not evaluated*, any check that needs a fact you have not declared.
-
-```python
-report = tenure.audit(study)          # raises AuditBlockedError on a blocking design (default)
-print(report.to_markdown())            # plain-language explanation of every check
-```
+Use the audit to check whether the way you collected and labeled subscriptions
+could distort retention or churn risk. [`RetentionStudy.run()`](tutorials/your-data.md)
+runs it automatically. If you build a [`StudyDesign`](reference/study-design.md)
+and fit an estimator directly, call `tenure.audit(study)` first, as in the
+[quickstart](tutorials/quickstart.md).
 
 ## How strictness works
 
-By default the three success-criterion biases **block**: a blocking design raises
-`AuditBlockedError` and cannot be fit, so a bias cannot slip through silently. You have two
-deliberate escape hatches, both explicit:
+- **Block** stops the default audit with `AuditBlockedError`. Fix the design and
+  audit again. Catching the exception alone leaves the design blocked.
+- **Warn** lets you continue. Read the finding and check its assumptions.
+- **Pass** means the check found no issue with the information available.
+- **Not evaluated** means the check lacked information or evidence. Inspect
+  `report.not_evaluated` for the reason.
 
-- **`strictness="warn"`** on the audit call downgrades blocks to warnings. When you bypass a block
-  this way, any chart you produce is stamped with a caveat note so the caveat travels into decks
-  (`FR-RC-7`).
-- **An attestation** on the `StudyDesign` constructor clears a specific check when you *know* the
-  design is genuinely fine (for example, a legitimately late covariate is not immortal-time). This
-  is how Tenure avoids "crying wolf" without letting you ignore a real problem by accident.
-
-A correctly designed cohort returns **all-pass with zero warnings**. That is a tested guarantee,
-not an aspiration.
+Use an attestation only when you can verify the relevant fact from your records.
+For exploratory comparisons, `tenure.audit(study, strictness="warn")` converts
+blocks to warnings. Pass the returned report to `plot_survival` as `audit_report`
+to show the warnings on the plot. A guided result supplies its own report.
 
 ## What the audit sees and what you must tell it
 
@@ -51,7 +44,7 @@ not to answer it.
 When a check applies to your design but cannot run -- a declaration is missing, or (TNR006) there
 is too little recorded churn to test -- it is
 reported as **not evaluated** -- in `report.not_evaluated`, in `to_markdown()`, and in the
-`audit_verdict` that travels with every output (for example
+`audit_verdict` in a summary that includes the audit report (for example
 `clean (no findings); not evaluated: TNR001, TNR002`). Each entry says what would
 let it run. It does not block, because the design may well be fine; but it is an open question,
 and `report.clean` does not answer it.
@@ -63,7 +56,7 @@ and origins are true signups (`attest_origin_correct=True`).
 
 ## The checks
 
-TNR001-TNR004 and TNR006 are *design-time* checks run by `audit(study)` before any fit.
+TNR001-TNR004, TNR006, and TNR007 are *design-time* checks run by `audit(study)` before any fit.
 TNR005 is an *output-time* guard applied during `summarize` / `rmst` / `survival_weighted_ltv` -- it catches
 horizons that outrun the data's support at the moment you compute a number.
 
@@ -75,6 +68,7 @@ horizons that outrun the data's support at the moment you compute a number.
 | **TNR004** | Immortal-time / future-looking covariate | warn |
 | **TNR005** | Weak / over-extrapolated horizon | output-time; warn |
 | **TNR006** | Event-history gap (window-cut evidence) | warn |
+| **TNR007** | Billing-cycle clustering and renewal alignment | warn |
 
 ### TNR001 -- Left-truncation / delayed entry
 
@@ -145,10 +139,9 @@ language is "consistent with" -- it is a heuristic, not a verdict.
 
 - If the attribute is genuinely a late-but-origin-legitimate fact (e.g. an annual plan that can
   only exist after month one), attest with `attest_invariant_covariates=["annual_plan"]`.
-- **Better:** move to a [time-varying / interval design](tutorials/time-varying.md). On an interval
-  design TNR004 short-circuits to **pass** -- the bias is structurally prevented because the
-  attribute is encoded `0` before it occurs and `1` after, so it cannot leak future survival. This
-  is prevention, not warning.
+- Use a [time-varying design](tutorials/time-varying.md) to record an upgrade as
+  `0` before it occurs and `1` afterward. TNR004 passes interval designs, so
+  verify that you have not copied a customer's final status onto earlier rows.
 
 This check warns only for single-spell designs.
 
@@ -215,16 +208,8 @@ cohorts pass cleanly.
 
 ## Related guards
 
-- **Duplicate customer IDs** (win-backs) violate Kaplan-Meier's independence assumption and
-  **block by default** (`FR-SD-7`). Pass a per-spell unique key as `id_col`, or choose an explicit
-  `dedup_policy` (`"keep-first"` is unbiased; `"keep-most-recent"` warns -- it drops earlier spells,
-  a selection bias). Recurrent events are represented by the
-  [interval schema](tutorials/time-varying.md).
-- **Period-correct LTV** (`FR-BO-3`): LTV reconciles the survival time unit against the margin
+- **Duplicate customer IDs** require a decision about [repeat subscriptions](gallery/customers-who-come-back.md).
+  The default rejects duplicates. Choose a unique spell ID or an explicit `dedup_policy`.
+  Keeping the most recent spell can introduce selection bias.
+- **Period-correct LTV**: LTV reconciles the survival time unit against the margin
   period, so you cannot accidentally multiply daily survival by a monthly margin.
-
-## Adding your own checks
-
-The audit is a pluggable registry: a new check is a new module plus a `@register` decoration, with
-no edits to the core. Check IDs are a public contract and are versioned. See the
-[audit API reference](reference/audit.md).

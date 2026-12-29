@@ -1,6 +1,6 @@
 """Validation layer (v0.4): honest out-of-time evaluation of Tenure's survival predictions.
 
-A SEPARATE layer (A9) over a fitted model's predictions and a held-out design -- it never reaches
+A SEPARATE layer over a fitted model's predictions and a held-out design -- it never reaches
 into estimator internals. ``temporal_holdout`` is the promoted default split (forward-in-time);
 metrics (C-index, Brier/IBS) and calibration land in later v0.4 slices.
 """

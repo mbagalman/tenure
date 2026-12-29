@@ -1,8 +1,8 @@
-"""Validation result object + stable validation-time footgun IDs (DV4-1, DV4-8).
+"""Validation result object + stable validation-time footgun IDs.
 
 ``ValidationResult`` is the backend-neutral contract every metric returns -- a tidy ``.table`` plus
 a ``.metadata`` dict, aligned with ``SummaryReport`` / ``RiskScores`` so validation outputs travel
-with their provenance (A6/A7). The ``VAL00x`` ids are validation-time guards, kept OUT of the
+with their provenance. The ``VAL00x`` ids are validation-time guards, kept OUT of the
 design-audit registry (which is design-time, TNR001-004) so a pasted validation report carries a
 stable, citable code.
 """
@@ -24,7 +24,7 @@ VAL003_PANEL_LEAKAGE = "VAL003_PANEL_LEAKAGE"  # a customer split across train/t
 class ValidationResult:
     """One validation metric's outcome: a tidy table plus provenance metadata.
 
-    ``metadata`` carries (per DV4-1): ``metric`` name, ``estimate``, ``horizon``/``times``,
+    ``metadata`` carries: ``metric`` name, ``estimate``, ``horizon``/``times``,
     ``prediction_time`` (the calendar cutoff), ``censoring_method``, ``model_type``, ``n_train``,
     ``n_test``, ``audit_verdict`` (from the train design), and ``warnings`` (any VAL00x that fired).
     """

@@ -1,6 +1,6 @@
 """Base class for audit checks.
 
-Every check is a small, self-contained unit (AD-6 / ROADMAP A4). It declares a stable
+Every check is a small, self-contained unit. It declares a stable
 ``id`` and ``title`` and implements ``evaluate``, returning a :class:`CheckResult` with its
 intrinsic status, or ``None`` when the check does not apply to the given design.
 """

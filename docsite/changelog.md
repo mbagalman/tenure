@@ -11,8 +11,11 @@ Audit check IDs (TNR001-TNR007, VAL001-VAL003) are a stable public contract acro
 
 ### Documentation
 
-- **Four new gallery walkthroughs** (T-09), each on synthetic data with known truth and executed
-  by the test suite: *Is retention really improving?* (cohort comparison and the log-rank test),
+- Added [Using your own data](tutorials/your-data.md), a [glossary](glossary.md),
+  and a runnable [time-varying example](tutorials/time-varying.md). Clarified
+  which workflows run the audit and how to interpret its findings.
+- Four new [gallery walkthroughs](gallery/index.md) use synthetic data with known
+  outcomes. They cover *Is retention really improving?* (cohort comparison and the log-rank test),
   *When one curve shape does not fit every plan* (the proportional-hazards diagnostic and the
   stratified Cox remedy), *Do upgraders really stay longer?* (immortal-time bias, `TNR004`,
   time-varying Cox and landmarking), and *Is the model good enough to act on?* (out-of-time
@@ -54,7 +57,7 @@ switch to `coef_ci_lower` / `coef_ci_upper`.
 
 ## [0.9.6] -- 2026-12-10
 
-Real-data hardening, scaling, and the T-04 real-data proof page from stress-testing Tenure against
+Real-data hardening, scaling, and a new worked example from stress-testing Tenure against
 three large authentic portfolios: Spanish Motor Vehicle Insurance (53,502 contracts / 38-year span,
 CC BY 4.0), UK Home Insurance (189,021 policies / single-snapshot status table), and KKBox
 `transactions_v2` (897,854 users across 4 billing cadences + cadence switchers). **See the re-run
@@ -63,7 +66,7 @@ tenure support or `TNR007` with an in-window `cycle_anchor_col`.
 
 ### Added
 
-- **Real-data proof gallery page (T-04):** [Real data: Spanish motor insurance](gallery/spanish-motor-insurance.md)
+- **Real-data proof gallery page:** [Real data: Spanish motor insurance](gallery/spanish-motor-insurance.md)
   demonstrating `TNR006` catching a genuine 35-year window cut (`2015-11-02`), `TNR007` catching
   real annual/semiannual renewal clustering (93.0% aligned across 104,738 renewal opportunities),
   >2x 5-year survivorship bias corrected via delayed entry, `DiscreteHazard` (85.8x renewal hazard
@@ -121,20 +124,20 @@ the first two items.
 
 ## [0.9.5] -- 2026-12-10
 
-Discrete billing-cycle models beta (T-18 through T-24) plus seven hardening fixes from public-dataset
-validation (T-17). **Audits now include `TNR007` (warn-only)**; **see the re-run advisory under
+Discrete billing-cycle models beta plus seven hardening fixes from public-dataset
+validation. **Audits now include `TNR007` (warn-only)**; **see the re-run advisory under
 Fixed** if you used `from_status` with post-snapshot `"exclude"` rows, or IPCW Brier/IBS on
 datasets with churns tied with censoring times.
 
 ### Added
 
-- **Billing-cycle and renewal-anchor metadata on `StudyDesign` (T-18).** Optional
+- **Billing-cycle and renewal-anchor metadata on `StudyDesign`.** Optional
   `billing_cycle_col` (`monthly`, `quarterly`, `semiannual`, `annual`, or custom `cycle_lengths`)
   and optional explicit `cycle_anchor_col` (for delayed entrants or same-cadence re-anchors) on
   `from_event_dates`, `from_status`, and `from_intervals`. Uses real calendar-date renewal
   arithmetic (month-end clamping and leap days) and propagates cycle and anchor metadata through
   `temporal_holdout`, `landmark`, and `panel_folds`.
-- **`DiscreteHazard` estimator (T-19, T-20).** Pure `numpy`/`scipy` Newton-IRLS discrete-time
+- **`DiscreteHazard` estimator.** Pure `numpy`/`scipy` Newton-IRLS discrete-time
   hazard model (`link="cloglog"` or `"logit"`, zero new dependencies) expanding compact
   `StudyDesign` inputs internally into point-in-time renewal opportunities
   (`is_renewal_period=1`) and partial-exposure off-cycle intervals (`is_renewal_period=0`, exact
@@ -143,7 +146,7 @@ datasets with churns tied with censoring times.
   L2 ridge when `penalizer > 0`). Exposes `.summary`, `.predict_hazard()`, `.profile_grid()`,
   and `.predict_survival(..., future_schedule=...) -> SurvivalFunction` with per-cadence
   `support_end` honoring TNR005.
-- **Payment-schedule-tied upfront vs. pro-rated LTV & `residual_ltv` (T-21).** Additive
+- **Payment-schedule-tied upfront vs. pro-rated LTV & `residual_ltv`.** Additive
   `billing_timing="prorated" | "upfront"` on `survival_weighted_ltv`, `residual_ltv`, and
   `summarize`, plus `"quarter"`, `"semiannual"`, and `"year"` margin periods and first-class
   `DiscreteHazard` support in `residual_ltv`. `"prorated"` (default) is bit-identical to prior
@@ -151,20 +154,20 @@ datasets with churns tied with censoring times.
   (refusing pooled mixed-cadence curves), uses post-jump right-continuous `S(r)`, excludes
   already-collected `r <= active_as_of` in `residual_ltv`, applies `r < horizon`, discounts
   fractional time to renewal, and records `payment_schedule_source` in report metadata.
-- **TNR007 -- billing-cycle clustering & renewal alignment (T-22).** Registered, warn-only,
+- **TNR007 -- billing-cycle clustering & renewal alignment.** Registered, warn-only,
   exposure-aware audit check comparing boundary churn against exact observed exposure and renewal
   opportunities (guarding against censoring, delayed entry, single-snapshot calendars, and CRM
   day-of-month date heaping). Warns on undeclared periodic renewal clustering or declared
   systematic schedule shifts (Bonferroni-corrected across 4--11 day shifts), reports
   `NOT_EVALUATED` when schedule alignment cannot be tested, and preserves the clean-cohort
   invariant on smooth continuous churn.
-- **Scoring and out-of-time validation for `DiscreteHazard` (T-23).** Wired `DiscreteHazard` into
+- **Scoring and out-of-time validation for `DiscreteHazard`.** Wired `DiscreteHazard` into
   `churn_risk_scores` (adding explicit `horizon_clock="tenure" | "forward"` and opt-in
   `future_schedule`, with terminal-row dedup parity for both `DiscreteHazard` and `CoxPH` on
   interval designs), `concordance` (explicit eval-clock `horizon=...`), `brier`,
   `integrated_brier`, and `calibration`, strictly using prediction-time-only `TestCohort.table`
   information.
-- **Gallery walkthrough (T-24).** New CI-executed example
+- **Gallery walkthrough.** New example
   [Mixed billing cycles & upfront LTV](gallery/billing-cycles.md).
 
 ### Fixed
@@ -277,13 +280,13 @@ advisory under Fixed.**
   (`discount_rate=-1` raised `ZeroDivisionError`).
 - `dedup_policy="keep-first"` silently dropped a duplicated customer's row with a null origin;
   it now raises, as every other null origin does.
-- TNR006, refined before release (after review): too few churns to test is now *not evaluated*, not a pass; on a calendar
+- TNR006: too few churns to test is now *not evaluated*, not a pass; on a calendar
   rebuilt from one snapshot it no longer claims to contradict `includes_pre_entry_churners=True`;
   same-day cancellations now count toward the hazard.
 
 ### Added
 
-- **TNR006 -- event-history gap** (T-15). A new design-time check that looks for the trace a
+- **TNR006 -- event-history gap**. A new design-time check that looks for the trace a
   window cut sometimes leaves in the data: no churn recorded before some date while customers
   were active and, at the churn rates seen afterwards, should have been churning. It estimates
   the hazard by tenure from what was observed on or after the first recorded churn and reports
@@ -298,14 +301,14 @@ advisory under Fixed.**
 
 ### Changed
 
-- **`churn_risk_scores` reads `survival_at_horizon` off the step curve** (T-13). It previously
+- **`churn_risk_scores` reads `survival_at_horizon` off the step curve**. It previously
   asked lifelines for `times=[horizon]`, which interpolates the baseline linearly between event
   times; every other Tenure output (`retention_at`, `CoxPH.predict_survival`, RMST, LTV,
   `residual_ltv`, validation) reads the right-continuous step curve. Now all agree: a customer's
   `survival_at_horizon` equals `retention_at` on their own `predict_survival` curve. Values
   change slightly (typically well under 1%) whenever the horizon falls between event times;
   `risk_score` and `risk_percentile` are unchanged.
-- **Docs: which tool for which problem** (T-06). The [Scope](scope.md#which-tool-for-which-problem)
+- **Docs: which tool for which problem**. The [Scope](scope.md#which-tool-for-which-problem)
   page compares Tenure with lifelines, scikit-survival, PyMC-Marketing's CLV module and lifetimes
   (archived in 2024), including when PyMC-Marketing's shifted-beta-geometric subscription model
   fits better. Why Tenure no longer lists lifetimes among the Kaplan-Meier / Cox libraries -- it
@@ -322,7 +325,7 @@ TNR001 / TNR002 as *not evaluated*, and TNR001 can now block a design that decla
 
 ### Added
 
-- **Margins that change** (T-02). `period_margin` in `survival_weighted_ltv`, `residual_ltv` and
+- **Margins that change**. `period_margin` in `survival_weighted_ltv`, `residual_ltv` and
   `summarize` now also accepts a schedule (a list: the margin in each period, the last value
   continuing -- intro offers, loyalty pricing), a mapping of curve group to number or schedule
   (plan prices), and, for `residual_ltv`, a `Series` indexed by customer id (each customer's own
@@ -330,13 +333,13 @@ TNR001 / TNR002 as *not evaluated*, and TNR001 can now block a design that decla
   counts a schedule from today instead of from signup, for planned price changes. A plain number
   gives bit-identical results to before. `SummaryReport.metadata` and `ResidualLTV.metadata`
   record the margin specification (`period_margin`, plus `margin_clock` for residual LTV).
-- **Gallery: [Customers who come back](gallery/customers-who-come-back.md)** (T-03). Resubscribers,
+- **Gallery: [Customers who come back](gallery/customers-who-come-back.md)**. Resubscribers,
   end to end on synthetic data with known truth: why repeated customer ids are refused,
   subscription-level curves split into first vs returning subscriptions, time-to-return as a
   censored survival question (the naive comeback rate undercounts), and customer value with
   win-backs included -- first subscription only misses a quarter of it, a pooled curve over a
   third.
-- **"Not evaluated" audit results** (T-05). A check that applies to the design but needs a
+- **"Not evaluated" audit results**. A check that applies to the design but needs a
   declaration you have not made is now reported instead of silently skipped: new status
   `Status.NOT_EVALUATED`, collected in `AuditReport.not_evaluated` (separate from `results`, so
   `clean`, `ok`, `passes`, `warnings` and `blocks` are unchanged), shown in `to_markdown()`, and
@@ -345,7 +348,7 @@ TNR001 / TNR002 as *not evaluated*, and TNR001 can now block a design that decla
 
 ### Changed
 
-- **The audit no longer goes quiet when `analysis_start` is missing** (T-05). A date-based design
+- **The audit no longer goes quiet when `analysis_start` is missing**. A date-based design
   without it used to audit as clean with TNR001 and TNR002 simply absent -- including the
   left-truncated demo that overstates LTV by $10 a customer. Both are now reported not evaluated,
   with what to declare. TNR001 also now **blocks** when you declare
@@ -353,7 +356,7 @@ TNR001 / TNR002 as *not evaluated*, and TNR001 can now block a design that decla
   `analysis_start` (it previously returned nothing), and passes on
   `includes_pre_entry_churners=True`; TNR002 passes on `attest_origin_correct=True`. Interval
   designs report TNR002 not evaluated (they carry no window date).
-- **Docs say plainly what the audit can and cannot see** (T-05). Whether event history reaches
+- **Docs say plainly what the audit can and cannot see**. Whether event history reaches
   back to signup is not in the data -- unrecorded churns leave no rows -- so TNR001 forces the
   question rather than detecting the answer. The [audit catalog](audit-catalog.md) gains a "what
   the audit sees and what you must tell it" table; Why Tenure and the README no longer say the
@@ -404,14 +407,12 @@ A correctness patch for stratified Cox models, plus the first of the pre-1.0 roa
 
 ## [0.9.0] -- 2026-12-07
 
-First public release on PyPI, and the 1.0 candidate. Publishes the intended-to-freeze API and
-its [stability and deprecation policy](stability.md) (in force from 1.0, after real-world
-feedback -- see the [roadmap](roadmap.md)), the vectorized log-rank pass, the CI-executed
-example gallery, and full PyPI + GitHub Pages release packaging.
+First public release on PyPI. See the [stability and deprecation policy](stability.md)
+for the API guarantees planned for 1.0.
 
 ### Changed
 
-- API freeze review (pre-1.0 renames; no external users affected):
+- Two keyword arguments changed names.
   `hybrid_survival(horizon=...)` is now `plot_horizon=...` (it only controls how far the stored
   plotting arrays materialize -- queries were always exact at any tenure), and
   `naive_vs_corrected_immortal_demo(landmark=...)` is now `landmark_time=...` (the old name
@@ -419,16 +420,8 @@ example gallery, and full PyPI + GitHub Pages release packaging.
 
 ### Changed (performance)
 
-- `logrank_test` is vectorized to O((rows + events) log rows) -- ~1300x faster on large cohorts
-  with continuous tenures (66s -> 0.05s at 100k rows; 0.7s at 1e6). Identical math: per-group
-  risk sets via `searchsorted` on sorted entry/duration arrays, deaths via `np.add.at`,
-  covariance via einsum; pinned by the lifelines reference-match suite plus a new tie-heavy
-  reference case. Degrees-of-freedom rank detection now uses a magnitude-scaled tolerance
-  (analytic cancellations leave float residuals the machine-epsilon default miscounts).
-- Performance-pass verdicts for the other documented candidates (benchmarked, left as-is):
-  the entry-aware CV concordance runs at fold sizes (~1s at 10k rows) where it does not bind;
-  one-hot encoding at 1e6 rows x cardinality 50 is a one-time ~6s/400MB cost dwarfed by the
-  model fit. Core KM + LTV: 1e6 rows in ~6-8s.
+- `logrank_test` now runs faster on large cohorts with continuous tenures and
+  handles small numerical errors when determining degrees of freedom.
 
 ### Added
 
@@ -439,23 +432,12 @@ example gallery, and full PyPI + GitHub Pages release packaging.
 - `GroupCurve`, `HazardCurve`, and `ParametricGroupCurve` are exported at top level -- matching
   `HybridGroupCurve` and the objects returned by `SurvivalFunction.curve()` /
   `CumulativeHazardFunction.curve()`.
-- **Example gallery** (`docsite/gallery/`): complete, narrated analyses whose code blocks are
-  executed by the test suite on every commit (doc-rot gate). Launch set: *The $10 mistake*
-  (left truncation with the full warn -> attest -> block -> fix audit escalation, checked
-  against known truth), *A 3-year LTV from 2 years of data* (KM truncation vs parametric and
-  hybrid projection, landing within ~1.5% of truth), and *Real data: Telco churn* (the IBM
-  dataset ingested with its assumptions stated out loud -- the tenure-to-dates recipe, the
-  survivorship attestation, and the classic contract-type results). Gallery images regenerate
-  deterministically via `scripts/build_gallery_images.py`; the Telco CSV is user-downloaded,
-  never vendored.
-- Release & documentation automation: GitHub Actions workflows for MkDocs GitHub Pages deployment
-  and tag-triggered PyPI publishing (Trusted Publishing), wheel/sdist build checks in CI, PyPI
-  project URLs, `CONTRIBUTING.md`, and `SECURITY.md`.
+- The [example gallery](gallery/index.md) covers delayed entry, long-horizon LTV
+  projections, and the Telco churn dataset.
 
 ### Fixed
 
-- NumPy 2.5 compatibility: switched internal timedelta construction to `pd.to_timedelta(..., unit="D")`
-  so the suite runs warning-free on NumPy 2.5+.
+- Improved compatibility with NumPy 2.5.
 - Quickstart wording: omitting `event_observed_from` makes TNR001 **warn and ask** whether
   event history is complete; the block fires when you answer `includes_pre_entry_churners=False`.
   The tutorial previously claimed the omission alone would raise `AuditBlockedError`.
@@ -470,49 +452,49 @@ tests with sparse groups on v0.5.0, re-run them.
 ### Fixed
 
 - `retention_at` (and `summarize`) no longer crash on duplicate horizons like ``[30, 30]``
-  (review) -- horizons dedupe order-preserving; asking for a horizon twice means asking once.
+  -- horizons dedupe order-preserving; asking for a horizon twice means asking once.
 - `churn_risk_scores` on a `TimeVaryingCox` now raises a clear error pointing at
-  `TimeVaryingCox.risk_scores()` / `predict_survival(path)` (review) -- it previously crashed
+  `TimeVaryingCox.risk_scores()` / `predict_survival(path)` -- it previously crashed
   with a raw `AttributeError` deep in lifelines (a time-varying fitter cannot produce the
   per-subject survival-at-horizon column from a single covariate row).
 
-- `summarize(horizons=[])` no longer returns an empty table (review): the retention-first inner
+- `summarize(horizons=[])` no longer returns an empty table: the retention-first inner
   merge annihilated the RMST/LTV rows against an empty retention frame. The table now assembles
   on a base frame of the groups, so an empty-horizons report carries RMST/LTV with no retention
   columns.
-- `summarize(horizons="30")` now means a single 30-unit horizon (review) -- the scalar string
+- `summarize(horizons="30")` now means a single 30-unit horizon -- the scalar string
   previously iterated to characters and silently produced 3-unit and 0-unit retention. Scalars
   coerce the same way `retention_at` already coerced them.
 - `plot_survival` on a user-supplied `ax` anchors the caveat stamp and the hybrid splice note to
-  that axes (review) -- they were written with `fig.text` at the corners of the whole figure,
+  that axes -- they were written with `fig.text` at the corners of the whole figure,
   spraying text across unrelated subplots in a user's grid. Self-managed figures are unchanged.
 
 - `logrank_test` degrees of freedom are now the covariance matrix's actual rank, not a hardcoded
-  ``n_groups - 1`` (review): a group never at risk at any event time (all censored before the
+  ``n_groups - 1``: a group never at risk at any event time (all censored before the
   first event) contributes zero variance, and testing the lower-rank statistic against the larger
   df inflated the p-value (overly conservative). A zero-rank covariance (no two groups ever at
   risk together) now raises with guidance. Per-group risk-set counting also switched to a single
   `np.bincount` pass per event time (was an O(rows x groups) mask loop).
-- `hybrid_survival` now rejects splicing curves with different ``time_unit``s (review) -- a daily
+- `hybrid_survival` now rejects splicing curves with different ``time_unit``s -- a daily
   empirical curve with a monthly model tail previously spliced silently and misaligned every
   tenure.
-- `ParametricSurvival` queries at ``NaN`` tenures now propagate ``NaN`` (review) -- ``NaN > 0``
+- `ParametricSurvival` queries at ``NaN`` tenures now propagate ``NaN`` -- ``NaN > 0``
   is ``False``, so they previously coerced to a silent S = 1.0.
 
 - Stratified Cox models are now scored with the **stratified C-index** (within-stratum pairs,
-  pooled by pair count) in both `cross_validate` and `concordance` (review). A stratified model's
+  pooled by pair count) in both `cross_validate` and `concordance`. A stratified model's
   partial hazard carries no baseline, so ranking it across strata assumed the shared baseline the
   model explicitly rejects -- cross-strata pairs are no longer compared, and results record
   `pair_restriction: "within_stratum"`. Note the semantics: the stratified variable's effect lives
   in the baselines and is deliberately not part of the C-index.
-- `panel_folds` is now invariant to dataframe row order (review): customer ids are sorted before
+- `panel_folds` is now invariant to dataframe row order: customer ids are sorted before
   the seeded shuffle, so the same records always produce the same folds.
-- Fold designs are built directly from the parent's canonical rows (review): float tenures are
+- Fold designs are built directly from the parent's canonical rows: float tenures are
   carried bit-for-bit (no tenure -> date -> tenure round trip) and the parent's covariate
   mappings are inherited, keeping every fold's encoded column space identical.
-- The entry-aware concordance documents its O(events x rows) cost (review) -- exact and fine at
+- The entry-aware concordance documents its O(events x rows) cost -- exact and fine at
   fold sizes, a known bottleneck on very large cohorts.
-- `logrank_test` documents the same cost class (review): O(unique event times x rows), which for
+- `logrank_test` documents the same cost class: O(unique event times x rows), which for
   continuous date-derived tenures (every event time unique) degrades to O(events x rows) on very
   large cohorts.
 
@@ -526,7 +508,7 @@ the library. Also the first release with this documentation site.
 
 ### Added
 
-- Panel-aware cross-validation (DV4-7, deferred from v0.4): `cross_validate(factory, design, k=5)`
+- Panel-aware cross-validation: `cross_validate(factory, design, k=5)`
   fits a fresh Cox-family model per fold and returns a per-fold C-index table with mean and spread;
   `panel_folds` partitions by customer id (all of a customer's intervals travel together,
   disjointness asserted); `ensure_panel_safe` is the VAL003 leakage guard for hand-built splits.
@@ -552,7 +534,7 @@ the library. Also the first release with this documentation site.
   `exponential`, `lognormal`, `loglogistic`) wrapping lifelines. Unlike Kaplan-Meier, a fitted
   distribution is defined at every tenure, so `rmst` / `survival_weighted_ltv` / `retention_at`
   extrapolate past observed support (`truncated=False`) for principled long-horizon LTV. Presents
-  the same multi-group `SurvivalFunction` interface (A3), honors delayed entry, and exposes fitted
+  the same multi-group `SurvivalFunction` interface, honors delayed entry, and exposes fitted
   parameters via `.params_` (Weibull `shape` reads the hazard trend). Survival functions are
   evaluated in closed form and reference-matched to lifelines across all four distributions.
 - `logrank_test(design, by=...)` -- the log-rank test for group comparison, with a `LogRankReport`
@@ -587,7 +569,7 @@ a held-out design; it never reaches into estimator internals.
 
 ## [0.3.1] -- 2026-06-07
 
-Hardening pass: six correctness fixes, all covered by tests.
+Six corrections to model behavior.
 
 ### Fixed
 
@@ -665,11 +647,12 @@ with the study-design audit as the hero feature.
 - `plot_survival` (KM curves, CI bands, at-risk table, caveat stamp when a block is bypassed).
 - `RetentionStudy` / `RetentionResult` -- the guided high-level workflow.
 - Synthetic SVOD dataset (`load_svod_demo`, `svod_demo_truth`) and the headline
-  `naive_vs_corrected_demo` pinning the left-truncation LTV dollar gap as a regression gate.
-- Packaging: MIT license, pyproject/hatchling, ruff, pytest, GitHub Actions (Linux + Windows),
-  Python 3.10+.
+  `naive_vs_corrected_demo` illustrating the LTV impact of delayed entry.
 
-[Unreleased]: https://github.com/mbagalman/tenure/compare/v0.9.4...HEAD
+[Unreleased]: https://github.com/mbagalman/tenure/compare/v0.9.7...HEAD
+[0.9.7]: https://github.com/mbagalman/tenure/releases/tag/v0.9.7
+[0.9.6]: https://github.com/mbagalman/tenure/releases/tag/v0.9.6
+[0.9.5]: https://github.com/mbagalman/tenure/releases/tag/v0.9.5
 [0.9.4]: https://github.com/mbagalman/tenure/releases/tag/v0.9.4
 [0.9.3]: https://github.com/mbagalman/tenure/releases/tag/v0.9.3
 [0.9.2]: https://github.com/mbagalman/tenure/releases/tag/v0.9.2

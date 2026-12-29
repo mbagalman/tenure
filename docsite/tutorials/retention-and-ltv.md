@@ -4,7 +4,6 @@ Once you have an audited [`StudyDesign`](../reference/study-design.md) and a fit
 business-output layer turns a survival curve into the numbers a business actually asks for:
 retention at horizons, restricted mean survival time, and a period-correct lifetime value.
 
-These outputs consume a **survival abstraction**, not estimator internals. That means
 Kaplan-Meier, Cox at a covariate profile, and a time-varying Cox path all feed the same functions.
 
 ## Setup
@@ -133,7 +132,7 @@ print(tenure.survival_weighted_ltv(
 ))
 ```
 
-!!! warning "Period-correct by construction (FR-BO-3)"
+!!! warning "Match the margin to the billing period"
     LTV reconciles the survival time unit against the margin period. You **cannot** accidentally
     multiply a daily survival probability by a monthly margin -- a classic and silent error. State
     your `period` and Tenure does the alignment.

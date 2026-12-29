@@ -1,10 +1,10 @@
-"""Out-of-time (temporal) holdout -- the thesis-defining v0.4 split (DV4-2/3, A5, A9).
+"""Out-of-time (temporal) holdout.
 
 ``temporal_holdout(design, cutoff)`` partitions a study at a calendar cutoff into:
 - a TRAIN design with ALL observation administratively censored at the cutoff (no post-cutoff event
-  can leak into training -- the panel/leakage guarantee, DV4-7), and
+  can leak into training), and
 - a TEST cohort of subjects still at risk at the cutoff, evaluated on the post-cutoff clock (the
-  prediction target is survival CONDITIONAL on having reached the cutoff, DV4-3).
+  prediction target is survival CONDITIONAL on having reached the cutoff).
 
 It is the calendar-clock sibling of the v0.3 ``landmark`` helper: each subject is landmarked at its
 own tenure at the cutoff (``c_i = (cutoff - origin_i)``). Single-spell and interval designs are
@@ -27,7 +27,7 @@ from tenure.validation.result import VAL001_RANDOM_SPLIT
 
 @dataclass(frozen=True)
 class TestCohort:
-    """The out-of-time test set from ``temporal_holdout`` (DV4-3).
+    """The out-of-time test set from ``temporal_holdout``.
 
     Evaluation runs on the post-cutoff clock; the prediction target is survival conditional on
     reaching the cutoff.
@@ -61,7 +61,7 @@ def _to_date(origin, tenure, factor):
 
 
 def temporal_holdout(design, cutoff):
-    """Split ``design`` at a calendar ``cutoff`` into ``(train_design, TestCohort)`` (DV4-2/3).
+    """Split ``design`` at a calendar ``cutoff`` into ``(train_design, TestCohort)``.
 
     Train is the design with everything censored at the cutoff (events on or before the cutoff
     are preserved). Test is the at-risk-at-cutoff cohort with post-cutoff outcomes. Subjects whose
